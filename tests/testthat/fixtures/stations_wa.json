@@ -1,0 +1,4 @@
+{"count":2,"units":null,"stations":[
+{"tidal":true,"state":"WA","timezone":"PST","id":"9447130","name":"Seattle","lat":47.6026,"lng":-122.3393,"affiliations":"NWLON,PORTS"},
+{"tidal":true,"state":"WA","timezone":"PST","id":"9444900","name":"Port Townsend","lat":48.1129,"lng":-122.7595,"affiliations":"NWLON"}
+]}

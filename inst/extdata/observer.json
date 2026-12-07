@@ -1,0 +1,24 @@
+{
+  "label": "Bainbridge Island bluff",
+  "description": "Fixed viewpoint on the east shore of Bainbridge Island, looking east/southeast across Puget Sound. Horizon from 29.1 m is 20.8 km with standard refraction, so the entire east shore of the Sound is within line of sight.",
+  "lat": 47.63091543762832,
+  "lon": -122.49233397116367,
+  "elev_m": 29.1,
+  "fov_deg": 100,
+  "default_view": "downtown",
+  "views": [
+    {
+      "name": "downtown",
+      "label": "Downtown Seattle",
+      "bearing_deg": 102.74,
+      "note": "Verified: points within 0.1 deg of the downtown core, 12.3 km out. Space Needle sits 6.6 deg left of centre, Elliott Bay ferry terminal 2.6 deg right."
+    },
+    {
+      "name": "west_seattle",
+      "label": "West Seattle viewpoint",
+      "bearing_deg": 118.55,
+      "note": "Points at Duwamish Head / Hamilton Viewpoint, 9.3 km out. Alki Point sits 16 deg right of centre."
+    }
+  ],
+  "crs": "EPSG:4326"
+}

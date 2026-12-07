@@ -1,0 +1,9 @@
+{
+  "name": "Puget Sound working extent",
+  "description": "Olympia to the Strait of Juan de Fuca approach. Used for the AIS subscription bounding box and for filtering the CO-OPS station registry. Defined here once; never hard-code these numbers elsewhere.",
+  "lat_min": 46.90,
+  "lat_max": 48.60,
+  "lon_min": -123.30,
+  "lon_max": -122.20,
+  "crs": "EPSG:4326"
+}
