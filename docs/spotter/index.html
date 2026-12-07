@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>Bainbridge view</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #f4f6f8; color: #14212b; }
+  main { max-width: 1100px; margin: auto; padding: 12px max(12px, env(safe-area-inset-right)) 24px max(12px, env(safe-area-inset-left)); display: grid; gap: 12px; }
+  .box, li { background: #fff; border-radius: 12px; padding: 10px 12px; }
+  .top { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .big { font-size: 1.6rem; font-weight: 600; }
+  .small { color: #5b6b78; font-size: .85rem; }
+  #map { height: 38vh; border-radius: 12px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  select, a.button { font-size: 1rem; padding: 10px; border-radius: 10px; border: 1px solid #c8d1d9; background: #fff; color: inherit; text-decoration: none; text-align: center; }
+  @media (min-width: 750px) { .wide { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; } #map { height: 70vh; position: sticky; top: 12px; } }
+  @media (max-width: 749px) { .wide { display: grid; gap: 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <select id="view" aria-label="Facing">
+    <option value="102.74">Facing Downtown Seattle</option>
+    <option value="118.55">Facing West Seattle</option>
+  </select>
+  <div class="top">
+    <div class="box"><div class="small">Tide, Seattle</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
+    <div class="box"><div class="small">Wind, West Point</div><div class="big" id="wind">...</div><div class="small" id="windTime"></div></div>
+  </div>
+  <div class="wide">
+    <div id="map"></div>
+    <div>
+      <p class="big" id="count">Loading ships...</p>
+      <ul id="ships"></ul>
+    </div>
+  </div>
+  <a class="button" id="air" target="_blank" rel="noopener">Open aircraft map</a>
+  <div class="small" id="status"></div>
+  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service.</div>
+</main>
+<script>
+// Viewpoint. For an exact spot, add #lat,lon to the address (stays on your device).
+const spot = location.hash.slice(1).split(",").map(Number);
+const OBS = spot.length === 2 && spot.every(Number.isFinite) && spot[0]
+  ? { lat: spot[0], lon: spot[1] } : { lat: 47.63, lon: -122.49 };
+const FOV = 100, RANGE_KM = 20.8;
+const rad = d => d * Math.PI / 180;
+const $ = id => document.getElementById(id);
+
+function distanceKm(lat, lon) {
+  const a = Math.sin(rad(lat - OBS.lat) / 2) ** 2 +
+    Math.cos(rad(OBS.lat)) * Math.cos(rad(lat)) * Math.sin(rad(lon - OBS.lon) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+function bearing(lat, lon) {
+  const p1 = rad(OBS.lat), p2 = rad(lat), dl = rad(lon - OBS.lon);
+  return (Math.atan2(Math.sin(dl) * Math.cos(p2),
+    Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
+}
+function destination(brg, km) {
+  const d = km / 6371, p1 = rad(OBS.lat), t = rad(brg);
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(t));
+  const l2 = rad(OBS.lon) + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [p2 * 180 / Math.PI, l2 * 180 / Math.PI];
+}
+function typeName(c) {
+  if (c === 30) return "Fishing";
+  if ([31, 32, 52].includes(c)) return "Tug";
+  if (c === 35) return "Military";
+  if (c === 36) return "Sailing";
+  if (c === 37) return "Pleasure";
+  if (c >= 60 && c < 70) return "Passenger / ferry";
+  if (c >= 70 && c < 80) return "Cargo";
+  if (c >= 80 && c < 90) return "Tanker";
+  return "Type unknown";
+}
+function motion(p, brg) {
+  if (p.sog == null || p.cog == null) return "movement unknown";
+  if (p.sog < 0.5) return "stopped";
+  const across = Math.sin(rad(p.cog - brg));
+  if (across > 0.5) return "moving left to right";
+  if (across < -0.5) return "moving right to left";
+  return Math.cos(rad(p.cog - brg)) > 0 ? "moving away" : "coming closer";
+}
+
+const map = L.map("map");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
+const cone = L.polygon([], { weight: 1, fillOpacity: 0.1 }).addTo(map);
+const dots = L.layerGroup().addTo(map);
+let features = null;
+
+function drawCone() {
+  const facing = Number($("view").value), pts = [[OBS.lat, OBS.lon]];
+  for (let b = -FOV / 2; b <= FOV / 2; b += 5) pts.push(destination(facing + b, RANGE_KM));
+  cone.setLatLngs(pts);
+  map.fitBounds(cone.getBounds());
+}
+function drawShips() {
+  if (!features) return;
+  const facing = Number($("view").value);
+  const seen = features.map(f => {
+    const p = f.properties, [lon, lat] = f.geometry.coordinates;
+    const brg = bearing(lat, lon);
+    return { p, lat, lon, brg, km: distanceKm(lat, lon), rel: ((brg - facing + 540) % 360) - 180 };
+  }).filter(s => Math.abs(s.rel) <= FOV / 2 && s.km <= RANGE_KM &&
+                 Date.now() - Date.parse(s.p.seen) < 15 * 60000 && s.p.sog >= 1)
+    .sort((a, b) => a.rel - b.rel);
+
+  $("count").textContent = seen.length + " ships passing, left to right";
+  dots.clearLayers();
+  $("ships").replaceChildren(...seen.map(s => {
+    const name = String(s.p.name || s.p.mmsi);
+    const where = s.rel < -15 ? "Left" : s.rel > 15 ? "Right" : "Center";
+    const label = document.createElement("span");
+    label.textContent = name;
+    L.circleMarker([s.lat, s.lon], { radius: 5 }).bindPopup(label).addTo(dots);
+    const li = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = where + ": " + name;
+    const detail = document.createElement("div");
+    detail.className = "small";
+    detail.textContent = [typeName(s.p.type),
+      s.p.length ? Math.round(s.p.length * 3.281) + " ft" : null,
+      (s.km * 0.6214).toFixed(1) + " mi",
+      s.p.sog != null ? s.p.sog.toFixed(1) + " kn" : null,
+      motion(s.p, s.brg)].filter(Boolean).join(" · ");
+    li.append(title, detail);
+    return li;
+  }));
+}
+
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function loadShips() {
+  try {
+    const d = await getJson("https://ais.openwaters.io/v1/vessels?bbox=47.45,-122.55,47.82,-122.20");
+    features = d.features;
+    drawShips();
+    $("status").textContent = "Ships updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    $("status").textContent = "Ship data unavailable right now. Retrying in a minute.";
+  }
+}
+const NOAA = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9447130&datum=MLLW&units=english&time_zone=lst_ldt&format=json&application=bainbridge-spotter";
+const pacific = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Angeles", dateStyle: "short", timeStyle: "short" });
+async function loadConditions() {
+  try {
+    const w = await getJson(NOAA + "&product=water_level&date=latest");
+    $("tide").textContent = Number(w.data[0].v).toFixed(1) + " ft";
+    $("tide").title = "measured " + w.data[0].t;
+    const now = pacific.format(new Date());
+    const h = await getJson(NOAA + "&product=predictions&interval=hilo&range=48&begin_date=" + now.slice(0, 10).replaceAll("-", ""));
+    const n = h.predictions.find(x => x.t > now);
+    $("next").textContent = (n.type === "H" ? "High " : "Low ") + Number(n.v).toFixed(1) + " ft at " + n.t.slice(11);
+  } catch (e) { $("tide").textContent = "n/a"; }
+  try {
+    const o = (await getJson("https://api.weather.gov/stations/WPOW1/observations?limit=24")).features
+      .map(f => f.properties).find(p => p.windSpeed.value != null);
+    const speed = o.windSpeed.value;
+    if (speed == null) throw new Error("no wind");
+    const kn = o.windSpeed.unitCode.includes("km_h") ? speed / 1.852 : speed * 1.944;
+    const from = o.windDirection.value == null ? "" : ["N","NE","E","SE","S","SW","W","NW"][Math.round(o.windDirection.value / 45) % 8];
+    $("wind").textContent = Math.round(kn) + " kn " + from;
+    const hours = (Date.now() - Date.parse(o.timestamp)) / 3600000;
+    $("windTime").textContent = "observed " + new Date(o.timestamp).toLocaleTimeString([], { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) +
+      " Pacific" + (hours > 1.5 ? " (" + Math.round(hours) + " h old)" : "");
+  } catch (e) { $("wind").textContent = "n/a"; }
+}
+
+$("air").href = "https://adsb.lol/?lat=" + OBS.lat + "&lon=" + OBS.lon + "&zoom=11";
+$("view").onchange = () => { drawCone(); drawShips(); };
+drawCone(); loadShips(); loadConditions();
+setInterval(() => { if (!document.hidden) loadShips(); }, 60000);
+setInterval(() => { if (!document.hidden) loadConditions(); }, 360000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadShips(); loadConditions(); } });
+</script>
+</body>
+</html>

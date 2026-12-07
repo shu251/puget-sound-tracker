@@ -1,0 +1,11 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^data-raw$
+^docs$
+^app$
+^ARCHITECTURE\.md$
+^DATA_SOURCES\.md$
+^ROADMAP\.md$
+^CONTRIBUTING\.md$
+^CODE_OF_CONDUCT\.md$
+^\.github$

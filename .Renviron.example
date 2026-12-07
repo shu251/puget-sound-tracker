@@ -1,0 +1,10 @@
+# Copy to .Renviron and fill in. .Renviron is gitignored - never commit keys.
+
+# AISStream.io API key, from https://aisstream.io/ (GitHub sign-in)
+AISSTREAM_API_KEY=
+
+# Where the local Parquet store lives. Defaults to data/store.
+# PST_STORE_ROOT=/Volumes/lab-data/puget-sound-tracker
+
+# How many days of AIS to keep, for the unattended ingestion script.
+# PST_RETENTION_DAYS=90
