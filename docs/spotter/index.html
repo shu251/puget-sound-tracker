@@ -36,6 +36,15 @@
   /* Full-width map with the ship list below it */
   .wide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   #map { height: 300px; position: relative; top: 0; }
+  /* All text 2pt larger than the original sizes */
+  body { font-size: calc(16px + 2pt); }
+  .big { font-size: calc(1.6rem + 2pt); }
+  .small { font-size: calc(.85rem + 2pt); }
+  .wind { font-size: calc(1.15rem + 2pt); }
+  a.button { font-size: calc(1rem + 2pt); }
+  .leaflet-container, .leaflet-container .leaflet-control-attribution, .leaflet-container .leaflet-tooltip { font-size: calc(.75rem + 2pt); }
+  .leaflet-container .leaflet-popup-content { font-size: calc(13px + 2pt); }
+  .leaflet-popup-content .small { font-size: calc(.85rem + 2pt); }
 </style>
 </head>
 <body>
