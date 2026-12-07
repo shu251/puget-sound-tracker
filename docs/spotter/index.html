@@ -33,6 +33,9 @@
   a.button { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
   .wind.air { background: var(--brown); color: #fff; }
   #waterBox { border-left: 8px solid var(--purple); }
+  /* Full-width map with the ship list below it */
+  .wide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  #map { height: 300px; position: relative; top: 0; }
 </style>
 </head>
 <body>
@@ -113,6 +116,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
 const cone = L.polygon(AREA, { color: "#064f6e",  weight: 1, fillOpacity: 0.1 }).addTo(map);
 const dots = L.layerGroup().addTo(map);
 let features = null;
+let openShip = null, redrawing = false;
 
 function age(seen) {
   const min = Math.floor((Date.now() - Date.parse(seen)) / 60000);
@@ -130,13 +134,13 @@ function drawShips() {
     .sort((a, b) => a.rel - b.rel);
 
   $("count").textContent = seen.length + " ships passing, left to right";
+  redrawing = true;
   dots.clearLayers();
+  redrawing = false;
+  let reopen = null;
   $("ships").replaceChildren(...seen.map(s => {
     const name = String(s.p.name || s.p.mmsi);
     const where = s.rel < -6 ? "Left" : s.rel > 6 ? "Right" : "Center";
-    const label = document.createElement("span");
-    label.textContent = name;
-    L.circleMarker([s.lat, s.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#a36752", fillOpacity: 1 }).bindPopup(label).addTo(dots);
     const li = document.createElement("li");
     const title = document.createElement("strong");
     title.textContent = where + ": " + name;
@@ -149,8 +153,19 @@ function drawShips() {
       motion(s.p, s.brg),
       age(s.p.seen)].filter(Boolean).join(" · ");
     li.append(title, detail);
+    // Dot: hover shows the name, tap or click shows the details.
+    const popup = document.createElement("div");
+    popup.append(title.cloneNode(true), detail.cloneNode(true));
+    const tip = document.createElement("span");
+    tip.textContent = name;
+    const dot = L.circleMarker([s.lat, s.lon], { radius: 10, color: "#fff", weight: 2, fillColor: "#a36752", fillOpacity: 1 })
+      .bindTooltip(tip).bindPopup(popup, { autoPan: false }).addTo(dots);
+    dot.on("popupopen", () => openShip = s.p.mmsi);
+    dot.on("popupclose", () => { if (!redrawing) openShip = null; });
+    if (s.p.mmsi === openShip) reopen = dot;
     return li;
   }));
+  if (reopen) reopen.openPopup();  // keep the popup open through refreshes
 }
 
 async function getJson(url) {
