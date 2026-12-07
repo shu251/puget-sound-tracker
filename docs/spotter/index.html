@@ -20,18 +20,28 @@
   select, a.button { font-size: 1rem; padding: 10px; border-radius: 10px; border: 1px solid #c8d1d9; background: #fff; color: inherit; text-decoration: none; text-align: center; }
   @media (min-width: 750px) { .wide { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; } #map { height: 70vh; position: sticky; top: 12px; } }
   @media (max-width: 749px) { .wide { display: grid; gap: 12px; } }
+  /* San Diego palette */
+  :root { --ink: #2B2E33; --blue: #2476DB; --teal: #39D2B7; --peri: #7E9CDB; --sky: #6ABBF7;
+          --yellow: #E8C20D; --peach: #DF9C74; --rust: #A14833; }
+  body { background: #f5f9fd; color: var(--ink); }
+  main > strong { display: block; background: #fff; padding: 12px; border-radius: 12px; border-bottom: 5px solid var(--blue); }
+  .small { color: var(--ink); opacity: .75; }
+  .box:has(#tide) { border-left: 8px solid var(--teal); }
+  #spot0 { border-top: 6px solid var(--blue); }
+  #spot1 { border-top: 6px solid var(--teal); }
+  .wind { display: inline-block; justify-self: start; font-size: 1.15rem; font-weight: 700; background: var(--yellow); border-radius: 8px; padding: 2px 8px; margin: 3px 0; }
+  li { border-left: 6px solid var(--peri); }
+  a.button { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+  .wind.air { background: var(--peach); }
+  #waterBox { border-left: 8px solid var(--sky); }
 </style>
 </head>
 <body>
 <main>
-  <select id="view" aria-label="Facing">
-    <option value="102.74">Facing Downtown Seattle</option>
-    <option value="118.55">Facing West Seattle</option>
-  </select>
-  <div class="top">
-    <div class="box"><div class="small">Tide, Seattle</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
-    <div class="box"><div class="small">Wind, West Point</div><div class="big" id="wind">...</div><div class="small" id="windTime"></div></div>
-  </div>
+  <strong>Facing Downtown Seattle across Puget Sound</strong>
+  <div class="box"><div class="small">Next tide, Eagle Harbor station (predicted, used for both spots)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
+  <div class="box" id="waterBox"><div class="small">Water temp, Point Wells mooring (1 m deep, north of here)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
+  <div class="top" id="weather"></div>
   <div class="wide">
     <div id="map"></div>
     <div>
@@ -48,7 +58,23 @@
 const spot = location.hash.slice(1).split(",").map(Number);
 const OBS = spot.length === 2 && spot.every(Number.isFinite) && spot[0]
   ? { lat: spot[0], lon: spot[1] } : { lat: 47.63, lon: -122.49 };
-const FOV = 100, RANGE_KM = 20.8;
+const FACING = 102.74;
+// Water in view: Magnolia (north edge), the downtown waterfront, Duwamish Head
+// (south edge). Edit these [lat, lon] corners to reshape the view.
+const AREA = [[OBS.lat, OBS.lon],
+  [47.652, -122.482], [47.6332, -122.440],  // wider near Bainbridge, north side
+  [47.6345, -122.410], [47.630, -122.395], [47.632, -122.380],
+  [47.616, -122.357], [47.607, -122.342], [47.600, -122.339], [47.590, -122.343],
+  [47.590, -122.370], [47.596, -122.388],
+  [47.6158, -122.447], [47.607, -122.482]];  // wider near Bainbridge, south side
+function inArea(lat, lon) {
+  let inside = false;
+  for (let i = 0, j = AREA.length - 1; i < AREA.length; j = i++) {
+    const [y1, x1] = AREA[i], [y2, x2] = AREA[j];
+    if ((y1 > lat) !== (y2 > lat) && lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
+}
 const rad = d => d * Math.PI / 180;
 const $ = id => document.getElementById(id);
 
@@ -61,12 +87,6 @@ function bearing(lat, lon) {
   const p1 = rad(OBS.lat), p2 = rad(lat), dl = rad(lon - OBS.lon);
   return (Math.atan2(Math.sin(dl) * Math.cos(p2),
     Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
-}
-function destination(brg, km) {
-  const d = km / 6371, p1 = rad(OBS.lat), t = rad(brg);
-  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(t));
-  const l2 = rad(OBS.lon) + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
-  return [p2 * 180 / Math.PI, l2 * 180 / Math.PI];
 }
 function typeName(c) {
   if (c === 30) return "Fishing";
@@ -91,24 +111,17 @@ function motion(p, brg) {
 const map = L.map("map");
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   { attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
-const cone = L.polygon([], { weight: 1, fillOpacity: 0.1 }).addTo(map);
+const cone = L.polygon(AREA, { color: "#2476DB",  weight: 1, fillOpacity: 0.1 }).addTo(map);
 const dots = L.layerGroup().addTo(map);
 let features = null;
 
-function drawCone() {
-  const facing = Number($("view").value), pts = [[OBS.lat, OBS.lon]];
-  for (let b = -FOV / 2; b <= FOV / 2; b += 5) pts.push(destination(facing + b, RANGE_KM));
-  cone.setLatLngs(pts);
-  map.fitBounds(cone.getBounds());
-}
 function drawShips() {
   if (!features) return;
-  const facing = Number($("view").value);
   const seen = features.map(f => {
     const p = f.properties, [lon, lat] = f.geometry.coordinates;
     const brg = bearing(lat, lon);
-    return { p, lat, lon, brg, km: distanceKm(lat, lon), rel: ((brg - facing + 540) % 360) - 180 };
-  }).filter(s => Math.abs(s.rel) <= FOV / 2 && s.km <= RANGE_KM &&
+    return { p, lat, lon, brg, km: distanceKm(lat, lon), rel: ((brg - FACING + 540) % 360) - 180 };
+  }).filter(s => inArea(s.lat, s.lon) &&
                  Date.now() - Date.parse(s.p.seen) < 15 * 60000 && s.p.sog >= 1)
     .sort((a, b) => a.rel - b.rel);
 
@@ -116,10 +129,10 @@ function drawShips() {
   dots.clearLayers();
   $("ships").replaceChildren(...seen.map(s => {
     const name = String(s.p.name || s.p.mmsi);
-    const where = s.rel < -15 ? "Left" : s.rel > 15 ? "Right" : "Center";
+    const where = s.rel < -6 ? "Left" : s.rel > 6 ? "Right" : "Center";
     const label = document.createElement("span");
     label.textContent = name;
-    L.circleMarker([s.lat, s.lon], { radius: 5 }).bindPopup(label).addTo(dots);
+    L.circleMarker([s.lat, s.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#A14833", fillOpacity: 1 }).bindPopup(label).addTo(dots);
     const li = document.createElement("li");
     const title = document.createElement("strong");
     title.textContent = where + ": " + name;
@@ -150,35 +163,70 @@ async function loadShips() {
     $("status").textContent = "Ship data unavailable right now. Retrying in a minute.";
   }
 }
-const NOAA = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9447130&datum=MLLW&units=english&time_zone=lst_ldt&format=json&application=bainbridge-spotter";
+// One entry per spot. Add a line here to show another.
+const SPOTS = [
+  { name: "Yeomalt Point", point: "47.635,-122.495", station: "WPOW1", source: "West Point" },
+  { name: "Eagle Harbor", point: "47.622,-122.510", station: "E0123", source: "Bainbridge station (inland, north)" }
+];
+const NOAA = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9445882&datum=MLLW&units=english&time_zone=lst_ldt&format=json&application=bainbridge-spotter";
 const pacific = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Angeles", dateStyle: "short", timeStyle: "short" });
-async function loadConditions() {
+async function loadWater() {
   try {
-    const w = await getJson(NOAA + "&product=water_level&date=latest");
-    $("tide").textContent = Number(w.data[0].v).toFixed(1) + " ft";
-    $("tide").title = "measured " + w.data[0].t;
+    const w = await getJson("water.json");
+    const hours = (Date.now() - Date.parse(w.time_utc)) / 3600000;
+    $("water").textContent = (w.temp_c * 9 / 5 + 32).toFixed(1) + "\u00b0F";
+    $("waterTime").textContent = "measured " + new Date(w.time_utc).toLocaleString([], { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) +
+      " Pacific" + (hours > 36 ? " (" + Math.round(hours / 24) + " days old)" : "");
+  } catch (e) { $("water").textContent = "n/a"; }
+}
+async function loadConditions() {
+  loadWater();
+  try {
     const now = pacific.format(new Date());
     const h = await getJson(NOAA + "&product=predictions&interval=hilo&range=48&begin_date=" + now.slice(0, 10).replaceAll("-", ""));
-    const n = h.predictions.find(x => x.t > now);
-    $("next").textContent = (n.type === "H" ? "High " : "Low ") + Number(n.v).toFixed(1) + " ft at " + n.t.slice(11);
+    const [a, b] = h.predictions.filter(x => x.t > now);
+    const say = x => (x.type === "H" ? "High " : "Low ") + Number(x.v).toFixed(1) + " ft at " + x.t.slice(11);
+    $("tide").textContent = say(a);
+    $("next").textContent = "then " + say(b);
   } catch (e) { $("tide").textContent = "n/a"; }
-  try {
-    const o = (await getJson("https://api.weather.gov/stations/WPOW1/observations?limit=24")).features
-      .map(f => f.properties).find(p => p.windSpeed.value != null);
-    const speed = o.windSpeed.value;
-    if (speed == null) throw new Error("no wind");
-    const kn = o.windSpeed.unitCode.includes("km_h") ? speed / 1.852 : speed * 1.944;
-    const from = o.windDirection.value == null ? "" : ["N","NE","E","SE","S","SW","W","NW"][Math.round(o.windDirection.value / 45) % 8];
-    $("wind").textContent = Math.round(kn) + " kn " + from;
-    const hours = (Date.now() - Date.parse(o.timestamp)) / 3600000;
-    $("windTime").textContent = "observed " + new Date(o.timestamp).toLocaleTimeString([], { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) +
-      " Pacific" + (hours > 1.5 ? " (" + Math.round(hours) + " h old)" : "");
-  } catch (e) { $("wind").textContent = "n/a"; }
+  await loadWeather();
+}
+function loadWeather() {
+  return Promise.all(SPOTS.map(async (spot, i) => {
+    if (!$("spot" + i)) {
+      const box = document.createElement("div");
+      box.className = "box";
+      box.id = "spot" + i;
+      $("weather").append(box);
+    }
+    const line = (text, cls) => Object.assign(document.createElement("div"), { textContent: text, className: cls });
+    const rows = [line(spot.name, "big")];
+    try {
+      const list = (await getJson("https://api.weather.gov/stations/" + spot.station + "/observations?limit=24")).features;
+      const o = list.map(f => f.properties).find(p => p.windSpeed.value != null);
+      const speed = o.windSpeed.value;
+      const kn = o.windSpeed.unitCode.includes("km_h") ? speed / 1.852 : speed * 1.944;
+      const from = o.windDirection.value == null ? "" : ["N","NE","E","SE","S","SW","W","NW"][Math.round(o.windDirection.value / 45) % 8];
+      const temp = o.temperature.value == null ? "" : ", " + Math.round(o.temperature.value * 9 / 5 + 32) + "\u00b0F";
+      const hours = (Date.now() - Date.parse(o.timestamp)) / 3600000;
+      const time = new Date(o.timestamp).toLocaleTimeString([], { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
+      rows.push(line("Observed at " + spot.source, "small"), line("Wind " + Math.round(kn) + " kn " + from, "wind"), line("Air temp " + (temp ? temp.slice(2) : "n/a"), "wind air"),
+        line(time + " Pacific" + (hours > 1.5 ? " (" + Math.round(hours) + " h old)" : ""), "small"));
+    } catch (e) { rows.push(line("Observation unavailable", "small")); }
+    try {
+      const url = (await getJson("https://api.weather.gov/points/" + spot.point)).properties.forecastHourly;
+      const f = (await getJson(url)).properties.periods.find(p => Date.parse(p.endTime) > Date.now());
+      rows.push(line("Forecast this hour", "small"), line(f.temperature + "\u00b0" + f.temperatureUnit + ", " + f.shortForecast, ""),
+        line("Wind " + f.windSpeed.replace(/\d+/g, n => Math.round(n * 0.869)).replace("mph", "kn") + " " + f.windDirection +
+          " \u00b7 rain " + (f.probabilityOfPrecipitation.value ?? 0) + "%", "small"));
+    } catch (e) { rows.push(line("Forecast unavailable", "small")); }
+    $("spot" + i).replaceChildren(...rows);
+  }));
 }
 
 $("air").href = "https://adsb.lol/?lat=" + OBS.lat + "&lon=" + OBS.lon + "&zoom=11";
-$("view").onchange = () => { drawCone(); drawShips(); };
-drawCone(); loadShips(); loadConditions();
+map.fitBounds(cone.getBounds());
+loadShips(); loadConditions();
 setInterval(() => { if (!document.hidden) loadShips(); }, 60000);
 setInterval(() => { if (!document.hidden) loadConditions(); }, 360000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadShips(); loadConditions(); } });
