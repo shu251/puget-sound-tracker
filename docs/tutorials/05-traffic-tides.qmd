@@ -1,0 +1,273 @@
+---
+title: "Joining vessel traffic to tidal phase"
+subtitle: "Tutorial 5 — the analysis this tracker exists for"
+format:
+  html:
+    toc: true
+    code-tools: true
+execute:
+  eval: false
+---
+
+## What you will be able to do
+
+Turn position pings into tracks, classify the tide as flooding, ebbing, or
+slack, join the two, and produce a density surface that states what it is and
+is not.
+
+## What you need
+
+Tutorials 1–3, plus `install.packages("sf")`.
+
+```{r}
+library(pugetsoundtracker)
+library(dplyr)
+library(ggplot2)
+```
+
+## The pipeline
+
+Four steps, in this order. The order is not stylistic — each one depends on the
+previous having happened.
+
+```{r}
+positions <- store_read("ais_positions", from = "2026-08-01", to = "2026-08-08")
+
+tracks <- positions |>
+  filter_ais_quality() |>   # 1. drop what cannot be true
+  build_trajectories()      # 2. split pings into voyages
+
+phases <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2026-08-01", end_date = "2026-08-08"
+) |>
+  tidal_phase()             # 3. classify the tide
+
+traffic <- tracks |>
+  join_tidal_phase(phases)  # 4. join
+```
+
+## Step 1: filtering
+
+```{r}
+clean <- filter_ais_quality(positions)
+#> Dropped 1,204 of 418,203 fixes (0.3%):
+#> * duplicate: 892
+#> * missing_position: 41
+#> * outside_bbox: 265
+#> * implausible_speed: 6
+
+attr(clean, "dropped")
+```
+
+It reports what it dropped. This is not politeness — it is so that "n = 418,203"
+in your methods and "n = 416,999" in your figure have a documented relationship.
+
+The 60-knot speed ceiling is a judgement call, and you should override it if
+your question needs to. Nothing in Puget Sound does 60 knots, so anything above
+it is a decoding fault or a bad receiver.
+
+## Step 2: trajectories
+
+A vessel that leaves the box and comes back three hours later has two tracks.
+Treating them as one draws a straight line across water the vessel never
+crossed, and invents a transit.
+
+```{r}
+tracks <- build_trajectories(clean, gap_minutes = 30)
+
+n_distinct(tracks$track_id)
+n_distinct(tracks$mmsi)
+```
+
+More tracks than vessels, always. `gap_minutes = 30` is comfortably longer than
+any normal reporting interval and short enough that a vessel cannot cross the
+basin unobserved. Widen it and separate voyages merge; narrow it and a brief
+reception dropout fragments one voyage into several.
+
+```{r}
+summarise_tracks(tracks) |>
+  arrange(desc(duration_min))
+```
+
+## Step 3: tidal phase
+
+```{r}
+phases <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2026-08-01", end_date = "2026-08-08"
+) |>
+  tidal_phase()
+
+phases
+#> # A tibble: 1,680 x 4
+#>   time_utc            level_m rate_m_per_hr phase
+#> 1 2026-08-01 00:00:00    3.28        NA     NA
+#> 2 2026-08-01 00:06:00    3.31         0.29  flood
+#> 3 2026-08-01 00:12:00    3.33         0.24  flood
+```
+
+The classification is the sign of the local rate of change, with a band around
+zero called slack. `slack_band = 0.05` m/hr is the default; widen it if you want
+a more generous definition of the turn.
+
+Two things worth saying plainly:
+
+**This is water level, not current.** In Puget Sound they are not in phase. The
+basin is long and constricted, and slack water at Admiralty Inlet does not
+coincide with high tide at Seattle. If your question is genuinely about currents,
+use the `currents` product from a current station — `get_coops("cb1401",
+"currents", ...)` — rather than inferring flow from level.
+
+**Phase is local.** `tidal_phase()` refuses to classify more than one station at
+a time, on purpose. High tide reaches Olympia well over an hour after Seattle,
+and using a single station's phase across the whole Sound quietly misassigns the
+south end.
+
+```{r}
+#| error: true
+tidal_phase(bind_rows(seattle_tides, tacoma_tides))
+#> Error: `water_level` contains more than one station.
+#> ℹ Tidal phase is local; classify one station at a time.
+```
+
+## Step 4: the join
+
+Six-minute tide data and irregular AIS pings never line up exactly, so this is a
+nearest-in-time match with a ceiling:
+
+```{r}
+traffic <- join_tidal_phase(tracks, phases, max_diff_min = 30)
+
+traffic |> count(phase)
+```
+
+Fixes with no tidal observation within 30 minutes get `NA`, and you get a
+warning saying how many. The alternative — matching to the nearest observation
+however far away — would attach last Tuesday's tide to today's vessel without
+complaint.
+
+## Putting it together
+
+```{r}
+#| fig-height: 4
+traffic |>
+  filter(!is.na(phase), !is.na(sog_kn)) |>
+  ggplot(aes(phase, sog_kn)) +
+  geom_boxplot(fill = "grey90") +
+  labs(
+    x = NULL, y = "Speed over ground (knots)",
+    title = "AIS-derived vessel speed by tidal phase",
+    subtitle = "Seattle station 9447130, 1–8 August 2026",
+    caption = strwrap(ais_coverage_note(), width = 110) |> paste(collapse = "\n")
+  ) +
+  theme_minimal(base_size = 11)
+```
+
+Note the caption. Every figure built from this data carries the caveat.
+
+### Density by phase
+
+```{r}
+grid <- traffic |>
+  filter(!is.na(phase)) |>
+  grid_traffic(cell_m = 500, by = "phase")
+
+attr(grid, "coverage_note")
+```
+
+`grid_traffic()` reprojects to UTM zone 10N before gridding. At 47°N a cell
+defined in degrees is roughly a third narrower east–west than north–south, so
+gridding on raw latitude and longitude gives you cells of unequal area and a
+density surface distorted by construction. This is the single most common
+spatial error in AIS work and it is invisible in the output.
+
+```{r}
+#| fig-height: 5
+library(sf)
+
+ggplot(grid) +
+  geom_sf(aes(fill = n_vessels), colour = NA) +
+  facet_wrap(~phase) +
+  scale_fill_viridis_c(trans = "log10", name = "Vessels") +
+  labs(title = "AIS-derived vessel density by tidal phase") +
+  theme_minimal()
+```
+
+`n_vessels` rather than `n_fixes` for most purposes. Fix counts are inflated
+wherever vessels are slow or stopped — a ferry terminal accumulates thousands of
+pings from a handful of vessels. Distinct vessels answers "how much traffic",
+fix counts answer "how much vessel-time", and they are different questions.
+
+## Reading your own results honestly
+
+Before writing anything down, three questions:
+
+**Is the pattern traffic, or is it carriage?** Recreational vessels peak in
+summer and at weekends, and are the class least likely to transmit AIS (O'Hara
+et al. 2022). A summer weekend signal in AIS-derived traffic is partly a signal
+in who is broadcasting.
+
+**Is the pattern traffic, or is it reception?** Terrestrial AIS reception is
+uneven. A low-density area may be a quiet area or a shadowed one. Check whether
+your gaps have geography — behind headlands, far from receivers.
+
+**Is the pattern tidal, or is it diurnal?** Tides are semidiurnal with a period
+near 12.42 hours; ferry schedules are diurnal with a period of exactly 24. Over
+a short record these are hard to separate, and a "tidal" signal in ferry traffic
+is usually a timetable. Use a record long enough for the two to drift apart, or
+restrict to vessel types that do not run to a schedule.
+
+## Try it yourself
+
+**1.** Restrict to cargo and tanker traffic (AIS types 70–89) and repeat the
+speed-by-phase comparison. Does the pattern strengthen? Why might it, physically?
+
+**2.** Build the density grid at 250 m and 1000 m. Which features survive both,
+and which are artefacts of the cell size?
+
+**3.** Take the third question above seriously. Design a check that would
+distinguish a genuine tidal signal from a ferry timetable, and run it.
+
+::: {.callout-note collapse="true"}
+## Solutions
+
+**1.**
+
+```{r}
+#| eval: false
+static <- store_read("vessel_static") |>
+  arrange(mmsi, desc(time_utc)) |>
+  distinct(mmsi, .keep_all = TRUE)
+
+traffic |>
+  left_join(static, by = "mmsi") |>
+  filter(ship_type >= 70, ship_type <= 89, !is.na(phase)) |>
+  group_by(phase) |>
+  summarise(median_sog = median(sog_kn, na.rm = TRUE), n = n())
+```
+
+Deep-draught vessels transiting a constriction on a favourable current make
+better speed over ground than against it — the physical effect is real. Whether
+it survives in your sample depends on whether the vessels are transiting or
+manoeuvring.
+
+**3.** One approach: compute the dominant period of the traffic time series with
+a Lomb–Scargle periodogram (`lomb::lsp()`, which tolerates irregular sampling).
+A tidal signal concentrates near 12.42 hours; a schedule concentrates at 24 and
+its harmonics. A record of at least a month is needed for the two to separate.
+
+A cleaner design: stratify by vessel type and check whether the effect persists
+in unscheduled traffic. If it only appears in ferries, it is a timetable.
+:::
+
+## References
+
+O'Hara, P.D., Serra-Sogas, N., Pearce, K., Smallshaw, L., Canessa, R., &
+Rosenberger, D. (2022). Automated identification system for ships data as a
+proxy for marine vessel related stressors. *Science of the Total Environment*,
+865, 160987. <https://doi.org/10.1016/j.scitotenv.2022.160987>
+
+Robards, M.D., et al. (2016). Conservation science and policy applications of
+the marine vessel Automatic Identification System (AIS) — a review. *Bulletin of
+Marine Science*, 92(1), 75–103. <https://doi.org/10.5343/bms.2015.1034>

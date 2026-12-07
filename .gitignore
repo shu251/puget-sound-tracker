@@ -39,11 +39,29 @@ vignettes/*.pdf
 # R Environment Variables
 .Renviron
 
-# pkgdown site
-docs/
+# pkgdown site output (hand-written docs/tutorials and docs/decisions are tracked)
+/docs/_site/
+/docs/reference/
+/docs/articles/
+/docs/news/
+/docs/pkgdown.yml
+/docs/*.html
 
 # translation temp files
 po/*~
 
 # RStudio Connect folder
 rsconnect/
+
+# Secrets - never commit API keys
+.Renviron
+*.local
+
+# Local data store and secrets - never commit either
+data/store/
+.Renviron
+logs/
+_to_delete/
+
+# macOS
+.DS_Store

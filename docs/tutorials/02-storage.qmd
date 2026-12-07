@@ -1,0 +1,227 @@
+---
+title: "Storing time series locally with Parquet"
+subtitle: "Tutorial 2 — the local store"
+format:
+  html:
+    toc: true
+    code-tools: true
+execute:
+  eval: false
+---
+
+## What you will be able to do
+
+Save data you have pulled, read it back without re-pulling, and re-run an
+ingestion without creating duplicate rows.
+
+## What you need
+
+- Tutorial 1
+- The `arrow` package: `install.packages("arrow")`
+
+```{r}
+library(pugetsoundtracker)
+library(dplyr)
+```
+
+## The smallest working example
+
+```{r}
+tides <- get_coops("9447130", "water_level", range = 24)
+
+store_append(tides, "coops_obs")
+#> "coops_obs": wrote 480 rows, skipped 0 already present.
+
+store_read("coops_obs")
+```
+
+## What just happened
+
+The store is a directory of Parquet files, partitioned by UTC date:
+
+```
+data/store/
+└── coops_obs/
+    ├── date_utc=2026-08-12/part-0.parquet
+    └── date_utc=2026-08-13/part-0.parquet
+```
+
+Partitioning matters more than it looks. When you ask for one week out of two
+years, `arrow` reads seven directories and ignores the rest. Without
+partitioning it would decompress everything.
+
+Three things happen on the way in:
+
+**The schema is checked.** Every dataset declares its columns and their types in
+`store_datasets()`. Data that does not match is rejected:
+
+```{r}
+#| error: true
+bad <- tides |> mutate(value = as.character(value))
+store_append(bad, "coops_obs")
+#> Error: Column types do not match the "coops_obs" schema.
+#> ✖ value: expected double, got character
+#> ℹ Coerce before writing; the store will not guess.
+```
+
+Annoying once. Much less annoying than discovering in six months that half your
+`value` column is character because one ingestion run coerced silently.
+
+**Appends are idempotent.** Run the same append twice and the second one writes
+nothing:
+
+```{r}
+store_append(tides, "coops_obs")
+#> "coops_obs": wrote 0 rows, skipped 480 already present.
+```
+
+This is the property that makes unattended ingestion safe. A cron job that
+overlaps its window, a script re-run after a crash, a backfill that covers
+ground you already have — none of them corrupt the store. Each dataset declares
+a key (`store_datasets()$coops_obs$key`) and appends de-duplicate against it.
+
+The de-duplication only reads the partitions being written to. Comparing a day
+of new data against two years of history would get slower every day; this stays
+flat.
+
+**Time becomes a partition.** `date_utc` is derived from `time_utc`. You never
+set it, and it is always UTC.
+
+## Reading
+
+By default `store_read()` gives you a tibble:
+
+```{r}
+store_read("coops_obs", from = "2026-08-01", to = "2026-08-08")
+```
+
+For anything large, work lazily. `collect = FALSE` returns an `arrow` dataset
+that you can filter with dplyr verbs; nothing is read into memory until
+`collect()`:
+
+```{r}
+store_read("ais_positions", collect = FALSE) |>
+  filter(sog_kn > 20) |>
+  count(mmsi, sort = TRUE) |>
+  collect()
+```
+
+This is the difference between a query that runs on a laptop and one that does
+not. A year of Puget Sound AIS will not fit comfortably in memory; a year of
+Puget Sound AIS *filtered to vessels over 20 knots* fits easily.
+
+## Doing it for real
+
+### Where the store lives
+
+Default is `data/store` relative to the working directory. Point it elsewhere
+with an environment variable in `.Renviron`:
+
+```
+PST_STORE_ROOT=/Volumes/lab-data/puget-sound-tracker
+```
+
+In `.Renviron`, not in your script. The path is specific to your machine, and a
+hard-coded absolute path is the most common reason a colleague cannot run your
+code.
+
+### Checking what you have
+
+```{r}
+store_summary()
+#> # A tibble: 2 x 5
+#>   dataset         rows first_day  last_day   size_mb
+#>   <chr>          <dbl> <date>     <date>       <dbl>
+#> 1 ais_positions 418203 2026-08-01 2026-08-13   14.2
+#> 2 coops_obs      11520 2026-08-01 2026-08-13    0.31
+```
+
+Run this before an analysis. "I assumed the data went back further" is a
+recoverable mistake if you catch it here and an embarrassing one if you catch it
+in review.
+
+### Keeping the disk from filling
+
+AIS accumulates fast. A busy day in Puget Sound is on the order of a hundred
+thousand position reports.
+
+```{r}
+# See what would go
+store_prune("ais_positions", before = Sys.Date() - 90)
+#> Would remove 12 partitions from "ais_positions".
+#> ℹ Re-run with `dry_run = FALSE` to actually delete.
+
+# Actually do it
+store_prune("ais_positions", before = Sys.Date() - 90, dry_run = FALSE)
+```
+
+`dry_run = TRUE` is the default, deliberately. This function deletes data.
+
+### Backfilling
+
+Pull a year, store it, and stop worrying about NOAA's rate limits:
+
+```{r}
+backfill <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2025-01-01", end_date = "2026-12-31",
+  interval = "h"
+)
+
+store_append(backfill, "coops_obs")
+```
+
+`get_coops()` chunks the request; `store_append()` de-duplicates the overlap at
+the chunk boundaries. Neither needs your attention.
+
+## Try it yourself
+
+**1.** Store a month of Seattle water level and a month of Tacoma water level.
+How much disk does that use? Extrapolate: what would ten years of all five
+Puget Sound stations cost?
+
+**2.** Deliberately break the schema — pass a tibble with a column renamed — and
+read the error. Then fix it with `rename()`.
+
+**3.** `store_datasets()` declares `ais_positions` keyed on `mmsi` + `time_utc`.
+What happens if a vessel legitimately reports two positions in the same second?
+Is that a bug, and what would you change?
+
+::: {.callout-note collapse="true"}
+## Solutions
+
+**1.**
+
+```{r}
+#| eval: false
+for (st in c("9447130", "9446484")) {
+  get_coops(st, "water_level",
+            begin_date = "2026-07-01", end_date = "2026-07-31",
+            quiet = TRUE) |>
+    store_append("coops_obs", quiet = TRUE)
+}
+
+store_summary()
+```
+
+Parquet compresses time series extremely well — repeated station IDs and
+smoothly varying floats are close to the best case for columnar compression.
+Tides are cheap to keep forever. AIS is not.
+
+**3.** It is a real edge case: AIS Class A reports as often as every two
+seconds, and a duplicate timestamp across two receivers is plausible. The
+current key would silently keep only one.
+
+Whether that matters depends on the question. For density and transit counting,
+dropping a same-second duplicate is correct — it is one vessel in one place.
+For latency diagnostics or receiver-coverage work, it is data loss.
+
+If you needed both, the honest fix is to keep the raw stream in a separate
+append-only dataset with no de-duplication, and treat `ais_positions` as the
+de-duplicated analysis layer. Do not quietly widen the key: that turns a stated
+assumption into a hidden one.
+:::
+
+## Next
+
+Tutorial 3 streams live AIS into this store.

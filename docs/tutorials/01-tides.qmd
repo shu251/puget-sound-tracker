@@ -1,0 +1,333 @@
+---
+title: "Pulling Puget Sound tides with R"
+subtitle: "Tutorial 1 — the NOAA CO-OPS connector"
+format:
+  html:
+    toc: true
+    code-fold: false
+    code-tools: true
+execute:
+  eval: false
+---
+
+## What you will be able to do
+
+Pull observed water level, tide predictions, and wind from any NOAA station in
+Puget Sound into a tidy tibble, and plot a week of tides.
+
+## What you need
+
+- The `pugetsoundtracker` package installed
+- An internet connection
+- No API key. NOAA CO-OPS is open.
+
+```{r}
+#| label: setup
+library(pugetsoundtracker)
+library(dplyr)
+library(ggplot2)
+```
+
+## The smallest working example
+
+```{r}
+#| label: minimal
+tides <- get_coops("9447130", "water_level", range = 24)
+
+tides
+```
+
+```
+# A tibble: 480 x 10
+   station product     variable   time_utc            value units  datum ...
+   <chr>   <chr>       <chr>      <dttm>              <dbl> <chr>  <chr>
+ 1 9447130 water_level sigma      2026-08-12 17:00:00 0.021 metric MLLW
+ 2 9447130 water_level water_level 2026-08-12 17:00:00 2.417 metric MLLW
+ ...
+```
+
+That is a full day of six-minute water level at Seattle. Station `9447130` is
+Seattle; `range = 24` means the last 24 hours.
+
+## What just happened
+
+`get_coops()` takes four things that matter and several that usually do not.
+
+**The station.** A CO-OPS station ID. Always a *string*, never a number —
+some IDs have leading zeros, and R will eat them if you pass an integer. The
+function will stop you if you try:
+
+```{r}
+#| label: station-type
+#| error: true
+get_coops(9447130, range = 24)
+#> Error: `station` must be a single station ID string.
+```
+
+Find stations with `get_coops_stations()`, and narrow to our region with
+`filter_bbox()`:
+
+```{r}
+#| label: stations
+get_coops_stations() |>
+  filter_bbox() |>
+  arrange(desc(lat))
+```
+
+**The product.** What kind of data you want. `coops_products()` lists all of
+them; the ones you will use most are `"water_level"` (observed),
+`"predictions"` (astronomical tide), `"currents"`, and `"wind"`.
+
+**The time window.** Four ways to specify it, and you pick exactly one shape:
+
+```{r}
+#| label: time-windows
+get_coops("9447130", "water_level", date = "latest")     # single most recent
+get_coops("9447130", "water_level", range = 24)          # last 24 hours
+get_coops("9447130", "water_level",                      # explicit window
+          begin_date = "2026-08-01", end_date = "2026-08-08")
+```
+
+Dates are forgiving — `Date` objects, `POSIXct`, `"2026-08-01"`, or NOAA's own
+`"20260801 06:30"` all work.
+
+**The datum.** Water levels are measured *relative to something*, and that
+something has to be stated. The default here is MLLW (mean lower low water),
+which is what nautical charts use. If you want water level relative to mean sea
+level instead, say so:
+
+```{r}
+#| label: datum
+get_coops("9447130", "water_level", range = 24, datum = "MSL")
+```
+
+Getting the datum wrong does not throw an error. It silently shifts every value
+by a constant. This is the single most common way to produce a plot that looks
+fine and is wrong by a metre.
+
+### The shape of what comes back
+
+Every product returns the same ten columns. That is the point — you can bind
+tides and wind and currents together without reshaping anything.
+
+The column doing the work is `variable`. A single-variable product like
+`water_level` gives you one row per timestamp (plus a `sigma` row, the
+measurement's standard deviation). A multi-variable product like `wind` gives
+you three rows per timestamp:
+
+```{r}
+#| label: wind
+get_coops("9447130", "wind", range = 6) |>
+  count(variable)
+#> # A tibble: 3 x 2
+#>   variable           n
+#> 1 wind_direction    60
+#> 2 wind_gust         60
+#> 3 wind_speed        60
+```
+
+To get back to one row per timestamp, pivot:
+
+```{r}
+#| label: pivot
+get_coops("9447130", "wind", range = 6) |>
+  select(time_utc, variable, value) |>
+  tidyr::pivot_wider(names_from = variable, values_from = value)
+```
+
+**Times are always UTC.** Not Pacific, not "whatever the station uses" — UTC,
+every time, in every function in this package. Tide work is exactly where mixed
+time zones produce errors you do not notice until a reviewer does. Convert only
+when you display:
+
+```{r}
+#| label: timezone
+tides |>
+  mutate(time_local = lubridate::with_tz(time_utc, "America/Los_Angeles"))
+```
+
+## Plotting a week of tides
+
+Predictions rather than observations, so we can look forward as well as back:
+
+```{r}
+#| label: plot-week
+#| fig-height: 3.5
+preds <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2026-08-10", end_date = "2026-08-17"
+)
+
+extremes <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2026-08-10", end_date = "2026-08-17",
+  interval = "hilo"
+)
+
+ggplot(preds, aes(time_utc, value)) +
+  geom_line(colour = "grey30") +
+  geom_point(data = extremes, aes(colour = qualifier), size = 2) +
+  scale_colour_manual(values = c(H = "#1f78b4", L = "#e31a1c"), name = NULL) +
+  labs(
+    x = NULL, y = "Predicted water level (m, MLLW)",
+    title = "Seattle (9447130), 10–17 August 2026"
+  ) +
+  theme_minimal()
+```
+
+Note `interval = "hilo"`, which returns only the high and low extremes, and the
+`qualifier` column that tells you which is which. The mixed semidiurnal pattern —
+two unequal highs and two unequal lows per day — is characteristic of the
+Pacific Northwest and is the reason "the tide" is a poor variable to summarise
+with a daily mean.
+
+## Doing it for real
+
+### Long requests
+
+CO-OPS caps how much data one request can cover, and the cap depends on the data
+interval: four days for one-minute data, a month for six-minute, a year for
+hourly. Ask for more and you get an error.
+
+`get_coops()` handles this for you. Ask for a year of hourly predictions and it
+splits the request, pauses between calls, and rebinds:
+
+```{r}
+#| label: chunking
+year <- get_coops(
+  "9447130", "predictions",
+  begin_date = "2025-01-01", end_date = "2025-12-31",
+  interval = "h"
+)
+#> Splitting request into 2 chunks to respect the CO-OPS 365-day limit ...
+
+nrow(year)
+```
+
+You can see the split it will make before running anything:
+
+```{r}
+#| label: chunk-preview
+coops_chunk_dates("20250101", "20251231", max_days = 31)
+```
+
+The pause between chunks is not decoration. NOAA throttles high-volume querying
+from a single source, and a tight loop over a decade of data is exactly what
+gets throttled. Leave `pause` at its default for backfills.
+
+### When there is no data
+
+Not every station offers every product, and stations go offline. CO-OPS returns
+a message rather than an empty response, and the connector passes it straight
+through:
+
+```{r}
+#| label: no-data
+#| error: true
+get_coops("9447130", "wind", begin_date = "1850-01-01", end_date = "1850-01-02")
+#> Error: CO-OPS returned an error for station "9447130", product "wind".
+#> ✖ No data was found. This product may not be offered at this station at the
+#>   requested time.
+```
+
+This is deliberate. A connector that quietly returned zero rows here would let a
+broken analysis run to completion.
+
+### Gaps inside a good response
+
+A successful response can still have holes — sensor outages, failed QC. Check
+before you assume regular spacing:
+
+```{r}
+#| label: gaps
+tides |>
+  filter(variable == "water_level") |>
+  arrange(time_utc) |>
+  mutate(gap_min = as.numeric(difftime(time_utc, lag(time_utc), units = "mins"))) |>
+  filter(gap_min > 6)
+```
+
+The `flags` and `quality` columns carry NOAA's own assessment. `quality == "p"`
+means preliminary; `"v"` means verified. Recent data is always preliminary, and
+verified values can differ. For anything going into a manuscript, pull verified
+data, and say in your methods which you used and when you pulled it.
+
+## Try it yourself
+
+**1.** Pull a week of predicted water level for Port Townsend (9444900) and
+Seattle (9447130), and plot them together. The high tide does not arrive at both
+at the same time — how large is the lag?
+
+**2.** Find the lowest predicted tide at Seattle in 2026. Which month is it in,
+and what time of day? (Extreme low tides in Puget Sound cluster in a way that
+has real consequences for intertidal fieldwork.)
+
+**3.** `get_coops()` currently pulls one station at a time. Write a function
+that takes a vector of station IDs and returns one bound tibble, using `purrr`.
+What should it do if one station fails?
+
+::: {.callout-note collapse="true"}
+## Solutions
+
+**1.**
+
+```{r}
+#| eval: false
+stations <- c(Seattle = "9447130", `Port Townsend` = "9444900")
+
+both <- purrr::imap_dfr(stations, function(id, nm) {
+  get_coops(id, "predictions",
+            begin_date = "2026-08-10", end_date = "2026-08-17",
+            interval = "hilo", quiet = TRUE) |>
+    mutate(site = nm)
+})
+
+ggplot(both, aes(time_utc, value, colour = site)) +
+  geom_line() +
+  theme_minimal()
+
+# Lag at the highs:
+both |>
+  filter(qualifier == "H") |>
+  select(site, time_utc) |>
+  arrange(time_utc)
+```
+
+**2.**
+
+```{r}
+#| eval: false
+get_coops("9447130", "predictions",
+          begin_date = "2026-01-01", end_date = "2026-12-31",
+          interval = "hilo") |>
+  filter(qualifier == "L") |>
+  slice_min(value, n = 5) |>
+  mutate(local = lubridate::with_tz(time_utc, "America/Los_Angeles"))
+```
+
+**3.** The interesting part is the failure mode. `purrr::map()` stops at the
+first error, which means one dead station costs you the whole pull. Wrapping in
+`possibly()` keeps going, but then you must report what was dropped — silently
+returning fewer stations than were asked for is the bug this whole package is
+written to avoid.
+
+```{r}
+#| eval: false
+get_coops_many <- function(stations, ...) {
+  safe <- purrr::possibly(get_coops, otherwise = NULL)
+  results <- purrr::map(rlang::set_names(stations), safe, ...)
+
+  failed <- names(results)[purrr::map_lgl(results, is.null)]
+  if (length(failed) > 0) {
+    cli::cli_warn("No data returned for station{?s}: {.val {failed}}.")
+  }
+
+  purrr::list_rbind(purrr::compact(results), names_to = "requested_station")
+}
+```
+:::
+
+## Next
+
+Tutorial 2 covers storing these series locally so you are not re-pulling the
+same year of tides every time you restart R.

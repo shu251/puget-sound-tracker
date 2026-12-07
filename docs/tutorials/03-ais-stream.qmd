@@ -1,0 +1,289 @@
+---
+title: "Streaming live AIS vessel positions into R"
+subtitle: "Tutorial 3 — the AIS connector"
+format:
+  html:
+    toc: true
+    code-tools: true
+execute:
+  eval: false
+---
+
+## What you will be able to do
+
+Stream live vessel positions for Puget Sound into the local store, and read the
+result critically — including knowing what is missing from it.
+
+## What you need
+
+- Tutorials 1 and 2
+- `install.packages(c("websocket", "later"))`
+- A free AISStream API key from <https://aisstream.io/> (sign in with GitHub)
+
+Put the key in `.Renviron`, never in a script:
+
+```
+AISSTREAM_API_KEY=your_key_here
+```
+
+Restart R afterwards. `.Renviron` is gitignored in this repository specifically
+so that keys cannot be committed by accident.
+
+```{r}
+library(pugetsoundtracker)
+library(dplyr)
+```
+
+## The smallest working example
+
+```{r}
+stream_ais(duration = 120)
+#> Connected (attempt 1); subscribed.
+#> "ais_positions": wrote 847 rows, skipped 0 already present.
+#> "vessel_static": wrote 31 rows, skipped 0 already present.
+#> Stream finished: 878 messages over 1 connection.
+
+store_read("ais_positions", from = Sys.Date())
+```
+
+Two minutes of live Puget Sound traffic.
+
+## What just happened
+
+### The subscription
+
+AIS is a broadcast system. You do not request vessels; you open a socket, say
+which patch of ocean you want, and messages arrive.
+
+```{r}
+cat(ais_subscription("YOUR-KEY"))
+#> {"APIKey":"YOUR-KEY",
+#>  "BoundingBoxes":[[[46.9,-123.3],[48.6,-122.2]]],
+#>  "FilterMessageTypes":["PositionReport","ShipStaticData"]}
+```
+
+Three details that bite:
+
+- **Corners are `[latitude, longitude]`**, in that order. Reversed, you get a
+  syntactically valid box in the middle of Somalia and a stream that is simply
+  quiet. No error.
+- **The subscription must arrive within three seconds** of connecting, or the
+  server closes the socket.
+- **The bounding box lives in one place**, `inst/extdata/psound_bbox.json`,
+  read by `psound_bbox()`. Do not paste coordinates into your analysis script.
+
+### The two message types
+
+`PositionReport` is where the vessel is, arriving every few seconds to few
+minutes. `ShipStaticData` is who the vessel is — name, type, dimensions,
+destination — roughly every six minutes.
+
+They go to different tables. Merging identity into every position row would
+multiply storage for information that changes once a voyage, and would silently
+drop positions from vessels whose static message you happened to miss.
+
+Join them when you need them:
+
+```{r}
+positions <- store_read("ais_positions", from = Sys.Date())
+
+static <- store_read("vessel_static") |>
+  arrange(mmsi, desc(time_utc)) |>
+  distinct(mmsi, .keep_all = TRUE)   # most recent record per vessel
+
+positions |>
+  left_join(static, by = "mmsi") |>
+  count(ship_type, sort = TRUE)
+```
+
+### Sentinel values
+
+This is the part that quietly ruins analyses. AIS has no concept of null. "Not
+available" is encoded as a specific in-range number:
+
+| Field | "Not available" | What it looks like if you miss it |
+|---|---|---|
+| True heading | 511 | A vessel pointing 511° |
+| Course over ground | 360 | A course of exactly 360°, which is 0° |
+| Speed over ground | 102.3 | A ferry doing 102 knots |
+| Latitude | 91 | A vessel at the North Pole |
+| Longitude | 181 | A vessel off the map |
+| Rate of turn | −128 | A hard turn that never happened |
+
+Heading 511 in a mean gives you a fleet averaging 300°. The connector recodes
+all of these at parse time, once:
+
+```{r}
+ais_na_sentinel(c(17, 511, 200), "heading")
+#> [1]  17  NA 200
+```
+
+They never enter the store. If you write your own parser for another AIS
+source, this is the first thing to get right.
+
+### MMSI is a string
+
+```{r}
+positions$mmsi[1]
+#> [1] "366123456"
+```
+
+Not a number. Some MMSIs have leading zeros — the 2-prefix European range, for
+instance — and `as.integer()` eats them, silently merging two vessels into one.
+Everything in this package keeps MMSI as character.
+
+## Doing it for real
+
+### Disconnects are normal
+
+AISStream is beta, with no SLA. `stream_ais()` reconnects with exponential
+backoff and returns a connection log:
+
+```{r}
+log <- stream_ais(duration = 3600, flush_every = 60)
+log
+#> # A tibble: 3 x 5
+#>   attempt opened_at           closed_at           messages reason
+#> 1       1 2026-08-13 16:00:02 2026-08-13 16:23:41    12043 closed (1006)
+#> 2       2 2026-08-13 16:23:45 2026-08-13 16:51:12    26887 closed (1006)
+#> 3       3 2026-08-13 16:51:17 2026-08-13 17:00:01    31204 duration reached
+```
+
+A run with reconnects is a normal run. A run with *many* reconnects and few
+messages is worth investigating — check your key first.
+
+Data is flushed to the store every `flush_every` seconds, so a crash costs you
+at most that much.
+
+### Running unattended
+
+```{r}
+#| filename: "data-raw/stream_overnight.R"
+library(pugetsoundtracker)
+
+log <- stream_ais(duration = Inf, flush_every = 60, quiet = FALSE)
+```
+
+On macOS, via `launchd`; on Linux, `systemd` or cron:
+
+```bash
+Rscript data-raw/stream_overnight.R >> logs/ais.log 2>&1
+```
+
+Add a `store_prune()` call on a weekly schedule or the disk will fill.
+
+### Sanity-checking a night's collection
+
+```{r}
+positions <- store_read("ais_positions", from = Sys.Date() - 1)
+
+positions |>
+  mutate(hour = lubridate::floor_date(time_utc, "hour")) |>
+  count(hour) |>
+  print(n = 24)
+```
+
+Flat-zero hours mean the stream was down, not that the water was empty. Compare
+against your connection log.
+
+```{r}
+clean <- filter_ais_quality(positions)
+attr(clean, "dropped")
+```
+
+A few dropped fixes is normal. A large `outside_bbox` count means your bounding
+box and your subscription disagree.
+
+## What is not in this data
+
+This is the part to internalise before you plot anything.
+
+AIS is **a biased sample of vessel traffic, not a census**. Carriage
+requirements under SOLAS cover larger commercial vessels; most recreational
+craft and many small commercial vessels carry nothing, or carry Class B
+voluntarily.
+
+The magnitude is not small, and it has been measured next door. Shore-based
+camera monitoring at Boundary Pass in the Canadian Salish Sea found **up to 72%
+of vessel passages were not broadcasting AIS**, rising to 96% in some vessel
+categories, with strong summer and weekend peaks reflecting recreational traffic
+(O'Hara et al. 2022). Aerial surveys on the Canadian Pacific coast put non-AIS
+traffic near 70%, of which 53% was recreational (Serra-Sogas et al. 2021).
+Independent work in coastal Scotland found only 43% of vessels transmitting,
+varying by season, region, and vessel type (Hague et al. 2025).
+
+So:
+
+- Every count from this data is a **lower bound**.
+- The shortfall is **structured, not random** — it is worst in summer, on
+  weekends, near shore, and near marinas. A seasonal signal in AIS traffic is
+  partly a seasonal signal in AIS *carriage*.
+- A density surface labelled "vessel density" is a claim the data does not
+  support. Label it "AIS-derived vessel density."
+
+The package tries to make this hard to forget:
+
+```{r}
+cat(ais_coverage_note())
+```
+
+Every product from `grid_traffic()` carries that string as an attribute.
+
+## Try it yourself
+
+**1.** Stream for ten minutes. How many distinct MMSIs? How many of those have a
+matching `ShipStaticData` record? Why is the second number smaller?
+
+**2.** Find the fastest vessel in your sample. Is the speed plausible? Check it
+against `nav_status` and the vessel's type.
+
+**3.** Compare a weekday afternoon and a weekend afternoon in the same week.
+Given the coverage findings above, what can you honestly conclude from the
+difference — and what can you not?
+
+::: {.callout-note collapse="true"}
+## Solutions
+
+**1.**
+
+```{r}
+#| eval: false
+p <- store_read("ais_positions", from = Sys.Date())
+s <- store_read("vessel_static")
+
+length(setdiff(unique(p$mmsi), unique(s$mmsi)))
+```
+
+Static data arrives every ~6 minutes per vessel; in a 10-minute window you will
+miss it for many vessels, especially ones that transit the box quickly. This is
+exactly why identity lives in its own table — a join that dropped positions
+without static data would discard real traffic.
+
+**3.** You can conclude that *AIS-transmitting* traffic differed. You cannot
+conclude total traffic differed by the same amount, and you especially cannot
+conclude anything about recreational vessels — which is precisely the class that
+drives weekend differences and precisely the class least likely to be
+transmitting (O'Hara et al. 2022). A weekend/weekday comparison from AIS alone
+is confounded by carriage, in the same direction as the effect you would be
+looking for.
+:::
+
+## References
+
+Hague, E., et al. (2025). AIS data underrepresents vessel traffic around coastal
+Scotland. *Marine Policy*, 175, 106719.
+<https://doi.org/10.1016/j.marpol.2025.106719>
+
+O'Hara, P.D., Serra-Sogas, N., Pearce, K., Smallshaw, L., Canessa, R., &
+Rosenberger, D. (2022). Automated identification system for ships data as a
+proxy for marine vessel related stressors. *Science of the Total Environment*,
+865, 160987. <https://doi.org/10.1016/j.scitotenv.2022.160987>
+
+Serra-Sogas, N., O'Hara, P.D., Pearce, K., Smallshaw, L., & Canessa, R. (2021).
+Using aerial surveys to fill gaps in AIS vessel traffic data to inform threat
+assessments, vessel management and planning. *Marine Policy*, 133, 104765.
+<https://doi.org/10.1016/j.marpol.2021.104765>
+
+## Next
+
+Tutorial 4 turns these position pings into vessel tracks.
