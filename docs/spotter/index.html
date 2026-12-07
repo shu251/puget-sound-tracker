@@ -115,6 +115,11 @@ const cone = L.polygon(AREA, { color: "#2476DB",  weight: 1, fillOpacity: 0.1 })
 const dots = L.layerGroup().addTo(map);
 let features = null;
 
+function age(seen) {
+  const min = Math.floor((Date.now() - Date.parse(seen)) / 60000);
+  return min < 1 ? "seen just now" : "seen " + min + " min ago";
+}
+
 function drawShips() {
   if (!features) return;
   const seen = features.map(f => {
@@ -122,7 +127,7 @@ function drawShips() {
     const brg = bearing(lat, lon);
     return { p, lat, lon, brg, km: distanceKm(lat, lon), rel: ((brg - FACING + 540) % 360) - 180 };
   }).filter(s => inArea(s.lat, s.lon) &&
-                 Date.now() - Date.parse(s.p.seen) < 15 * 60000 && s.p.sog >= 1)
+                 Date.now() - Date.parse(s.p.seen) <= 10 * 60000 && s.p.sog >= 1)
     .sort((a, b) => a.rel - b.rel);
 
   $("count").textContent = seen.length + " ships passing, left to right";
@@ -142,7 +147,8 @@ function drawShips() {
       s.p.length ? Math.round(s.p.length * 3.281) + " ft" : null,
       (s.km * 0.6214).toFixed(1) + " mi",
       s.p.sog != null ? s.p.sog.toFixed(1) + " kn" : null,
-      motion(s.p, s.brg)].filter(Boolean).join(" · ");
+      motion(s.p, s.brg),
+      age(s.p.seen)].filter(Boolean).join(" · ");
     li.append(title, detail);
     return li;
   }));
@@ -160,6 +166,7 @@ async function loadShips() {
     drawShips();
     $("status").textContent = "Ships updated " + new Date().toLocaleTimeString();
   } catch (e) {
+    drawShips();  // age out old positions even when the refresh fails
     $("status").textContent = "Ship data unavailable right now. Retrying in a minute.";
   }
 }
