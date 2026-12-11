@@ -4,10 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bainbridge">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
 <meta name="robots" content="noindex">
 <title>Bainbridge Island view</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="whales.js"></script>
 <style>
   body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #f4f6f8; color: #14212b; }
   main { max-width: 1100px; margin: auto; padding: 12px max(12px, env(safe-area-inset-right)) 24px max(12px, env(safe-area-inset-left)); display: grid; gap: 12px; }
@@ -43,6 +47,8 @@
   .nav { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .toggle { display: flex; align-items: center; gap: 10px; padding: 8px 0 12px; }
   .toggle input { width: 24px; height: 24px; margin: 0; accent-color: var(--navy); }
+  #whaleAlert { color: inherit; text-decoration: none; font-weight: 700; border: 2px solid var(--navy); }
+  #whaleAlert[hidden] { display: none; }
   /* All text 2pt larger than the original sizes */
   body { font-size: calc(16px + 2pt); }
   .big { font-size: calc(1.6rem + 2pt); }
@@ -57,6 +63,7 @@
 <body>
 <main>
   <strong>Bainbridge Island view</strong>
+  <a class="box" id="whaleAlert" href="wildlife.html" hidden></a>
   <div class="box"><div class="small">Next tide, Eagle Harbor station (predicted, used for both spots)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
   <div class="box" id="waterBox"><div class="small">Water temp, Point Wells mooring (1 m deep, north of here)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
   <div class="top" id="weather"></div>
@@ -199,6 +206,7 @@ async function loadShips() {
     $("status").textContent = "Ships updated " + new Date().toLocaleTimeString();
   } catch (e) {
     drawShips();  // age out old positions even when the refresh fails
+    if (!features) $("count").textContent = "Ship list unavailable";
     $("status").textContent = "Ship data unavailable right now. Retrying in a minute.";
   }
 }
@@ -266,6 +274,26 @@ function loadWeather() {
 }
 
 $("wildLink").href += location.hash;  // keep a custom viewpoint
+// Banner for the newest whale report in the last 24 hours, within 15 km.
+async function loadWhaleAlert() {
+  const box = $("whaleAlert");
+  try {
+    const w = (await fetchWhales(OBS, 15, 86400000)).sort((a, b) => b.t - a.t)[0];
+    box.hidden = !w;
+    if (!w) return;
+    const min = Math.max(0, Math.round((Date.now() - w.t) / 60000));
+    const ago = min < 60 ? min + " min ago" : Math.round(min / 60) + " h ago";
+    box.textContent = "\ud83d\udc0b " + w.name + " reported " + ago + ", " + (distanceKm(w.lat, w.lon) * 0.6214).toFixed(1) + " mi away \u203a";
+  } catch (e) {
+    box.hidden = false;
+    box.textContent = "Whale reports unavailable right now \u203a";
+  }
+}
+$("whaleAlert").href += location.hash;
+loadWhaleAlert();
+setInterval(() => { if (!document.hidden) loadWhaleAlert(); }, 300000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWhaleAlert(); });
+
 $("air").href = "https://adsb.lol/?lat=" + OBS.lat + "&lon=" + OBS.lon + "&zoom=11";
 map.fitBounds(cone.getBounds());
 loadShips(); loadConditions();

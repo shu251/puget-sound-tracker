@@ -4,10 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bainbridge">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
 <meta name="robots" content="noindex">
 <title>Bainbridge wildlife</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="whales.js"></script>
 <style>
   body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #f4f6f8; color: #14212b; }
   main { max-width: 1100px; margin: auto; padding: 12px max(12px, env(safe-area-inset-right)) 24px max(12px, env(safe-area-inset-left)); display: grid; gap: 12px; }
@@ -62,7 +66,7 @@
   <strong>Wildlife sightings near Bainbridge</strong>
   <a class="button" id="back" href="./">Back to ships and weather</a>
   <div id="map"></div>
-  <div class="small"><span class="key" style="background:#064f6e"></span>Last 24 hours<span class="key" style="background:#9a72aa"></span>1 to 3 days ago</div>
+  <div class="small"><span style="white-space:nowrap"><span class="key" style="background:#064f6e"></span>Marine mammals</span> <span style="white-space:nowrap"><span class="key" style="background:#a36752"></span>Land mammals</span> <span style="white-space:nowrap"><span class="key" style="background:#62c6bf"></span>Marine organisms</span> <span style="white-space:nowrap"><span class="key" style="background:#e0a100"></span>Insects</span> <span style="white-space:nowrap"><span class="key" style="background:#9a72aa"></span>Birds</span> <span style="white-space:nowrap"><span class="key" style="background:#6b7280"></span>Other</span> <br>Faded dots are 1 to 3 days old.</div>
   <div class="small" id="wildStatus">Loading sightings...</div>
   <details class="box" open><summary id="dayTitle">Last 24 hours</summary><ul id="wildDay"></ul></details>
   <details class="box"><summary id="weekTitle">1 to 3 days ago</summary><ul id="wildWeek"></ul></details>
@@ -96,23 +100,21 @@ async function getJson(url) {
 // Wildlife reports around the viewpoint. Change the distances here (km).
 const WHALE_KM = 15, ANIMAL_KM = 10, DAY = 86400000;
 const wildDots = L.layerGroup().addTo(map);
-let whales = [], animals = [];
+let whales = [], animals = [], fitted = false, failed = [];
 
-// Acartia "created" has no time zone; its server stamps are UTC, so read it as UTC.
 async function getWhales() {
-  const list = await getJson("https://acartia.io/api/v1/sightings/current");
-  return list.map(r => {
-    const t = Date.parse(String(r.created).replace(" ", "T") + "Z");
-    const n = Number(r.no_sighted);
-    return { name: r.type || "Marine mammal", t, lat: Number(r.latitude), lon: Number(r.longitude),
-      detail: n > 0 ? n + " reported" : "", source: "Acartia", group: "Marine mammals",
-      url: /^https:\/\//.test(r.photo_url || "") ? r.photo_url : null, max: WHALE_KM };
-  });
+  const list = await fetchWhales(OBS, WHALE_KM, 3 * DAY);
+  return list.map(s => ({ ...s, source: "Acartia", group: "Marine mammals", max: WHALE_KM,
+    detail: [s.count ? s.count + " reported" : "", s.reports > 1 ? s.reports + " reports merged" : ""].filter(Boolean).join(" \u00b7 ") }));
 }
 const day = ms => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Angeles" }).format(ms);
 // Groups, in the order shown. Sorting uses iNaturalist's broad class and the name,
 // so it is approximate for unusual species.
 const GROUPS = ["Marine mammals", "Land mammals", "Marine organisms", "Insects", "Birds", "Other"];
+const COLORS = { "Marine mammals": "#064f6e", "Land mammals": "#a36752", "Marine organisms": "#62c6bf",
+  "Insects": "#e0a100", "Birds": "#9a72aa", "Other": "#6b7280" };
+const ICONS = { "Marine mammals": "🐋", "Land mammals": "🦌", "Marine organisms": "🐙",
+  "Insects": "🐝", "Birds": "🐦", "Other": "🐾" };
 function groupOf(taxon) {
   const kind = taxon?.iconic_taxon_name;
   const name = ((taxon?.preferred_common_name || "") + " " + (taxon?.name || "")).toLowerCase();
@@ -180,28 +182,39 @@ function drawWildlife() {
   for (const [list, title, label, rows] of [
     ["wildDay", "dayTitle", "Last 24 hours", all.filter(recent)],
     ["wildWeek", "weekTitle", "1 to 3 days ago", all.filter(s => !recent(s))]]) {
-    $(title).textContent = label + " (" + rows.length + ")";
+    $(title).textContent = label + " (" + rows.length + (failed.length ? ", incomplete" : "") + ")";
     // rows are already newest first, and filtering keeps that order within a group
     $(list).replaceChildren(...GROUPS.flatMap(group => {
       const members = rows.filter(s => s.group === group);
       if (!members.length) return [];
       const heading = document.createElement("li");
       heading.className = "group";
-      heading.textContent = group + " (" + members.length + ")";
+      heading.textContent = ICONS[group] + " " + group + " (" + members.length + ")";
       return [heading, ...members.map(wildRow)];
     }));
+    if (!rows.length) {
+      const note = document.createElement("li");
+      note.textContent = failed.length ? "Could not load " + failed.join(" and ") + ". There may be sightings."
+        : "No reports in this period.";
+      $(list).append(note);
+    }
   }
-  // Draw oldest first so the newest dots sit on top.
+  // Color shows the group; older reports are smaller and faded. Newest draw on top.
   for (const s of [...all].reverse())
-    L.circleMarker([s.lat, s.lon], { radius: recent(s) ? 9 : 7, color: "#fff", weight: 2,
-      fillColor: recent(s) ? "#064f6e" : "#9a72aa", fillOpacity: 1 })
+    L.circleMarker([s.lat, s.lon], { radius: recent(s) ? 9 : 6, color: "#fff", weight: 2,
+      fillColor: COLORS[s.group], fillOpacity: recent(s) ? 1 : 0.5 })
       .bindPopup(wildRow(s), { autoPan: false }).addTo(wildDots);
+  // Zoom to fit once, so later refreshes do not move a map you have adjusted.
+  if (!fitted && all.length) {
+    map.fitBounds([[OBS.lat, OBS.lon], ...all.map(s => [s.lat, s.lon])], { padding: [25, 25], maxZoom: 13 });
+    fitted = true;
+  }
 }
 async function loadWildlife() {
   const [w, a] = await Promise.allSettled([getWhales(), getAnimals()]);
   if (w.status === "fulfilled") whales = w.value;  // keep the last good list on failure
   if (a.status === "fulfilled") animals = a.value;
-  const failed = [w.status === "rejected" && "whale reports", a.status === "rejected" && "iNaturalist"].filter(Boolean);
+  failed = [w.status === "rejected" && "whale reports", a.status === "rejected" && "iNaturalist"].filter(Boolean);
   $("wildStatus").textContent = failed.length ? "Could not load " + failed.join(" and ") + " just now."
     : "Sightings updated " + new Date().toLocaleTimeString();
   drawWildlife();
