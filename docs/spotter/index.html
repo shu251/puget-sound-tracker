@@ -49,6 +49,11 @@
   .toggle input { width: 24px; height: 24px; margin: 0; accent-color: var(--navy); }
   #whaleAlert { color: inherit; text-decoration: none; font-weight: 700; border: 2px solid var(--navy); }
   #whaleAlert[hidden] { display: none; }
+  #ferryBox { display: grid; gap: 8px; border-top: 6px solid var(--navy); }
+  #ferry { display: grid; }
+  #ferry:not(:has(div)) { display: block; }
+  #ferry .seattle .wind { background: #be7249; color: #fff; }
+  #ferry .wind { display: block; width: fit-content; margin-bottom: 10px; }
   /* All text 2pt larger than the original sizes */
   body { font-size: calc(16px + 2pt); }
   .big { font-size: calc(1.6rem + 2pt); }
@@ -79,8 +84,19 @@
     <a class="button" id="air" target="_blank" rel="noopener">Aircraft map</a>
     <a class="button" id="wildLink" href="wildlife.html">Wildlife map</a>
   </nav>
+  <section class="box" id="ferryBox">
+    <div class="big">Bainbridge ↔ Seattle ferry</div>
+    <div class="top" id="ferry">Loading sailings...</div>
+    <div class="small" id="ferryNote">Scheduled times. Delays and cancellations are not shown here.</div>
+    <div class="small">Check wait times and drive-up car spaces at WSF:</div>
+    <div class="nav">
+      <a class="button" href="https://wsdot.com/ferries/vesselwatch/terminaldetail.aspx?terminalid=3" target="_blank" rel="noopener">Bainbridge waits</a>
+      <a class="button" href="https://wsdot.com/ferries/vesselwatch/terminaldetail.aspx?terminalid=7" target="_blank" rel="noopener">Seattle waits</a>
+    </div>
+    <div class="small"><a href="https://wsdot.wa.gov/ferries/schedule/Bulletin.aspx" target="_blank" rel="noopener">WSF travel alerts</a></div>
+  </section>
   <div class="small" id="status"></div>
-  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service.</div>
+  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries.</div>
 </main>
 <script>
 // Viewpoint. For an exact spot, add #lat,lon to the address (stays on your device).
@@ -272,6 +288,43 @@ function loadWeather() {
     $("spot" + i).replaceChildren(...rows);
   }));
 }
+
+// Ferry: next two sailings each way, from ferry.json (rebuilt by GitHub Actions).
+let ferry = null;
+function wait(ms) {
+  const min = Math.ceil(ms / 60000);
+  return min < 60 ? "in " + min + " min" : "in " + Math.floor(min / 60) + " h " + (min % 60) + " min";
+}
+function drawFerry() {
+  if (!ferry) return;
+  const zone = { timeZone: "America/Los_Angeles" };
+  const day = t => t.toLocaleDateString("en-US", { ...zone, weekday: "short" });
+  const line = (text, cls) => Object.assign(document.createElement("div"), { textContent: text, className: cls });
+  $("ferry").replaceChildren(...[["Leave Bainbridge", ferry.from_bainbridge], ["Leave Seattle", ferry.from_seattle]].map(([label, times]) => {
+    const column = document.createElement("div");
+    if (label === "Leave Seattle") column.className = "seattle";
+    column.append(line(label, ""));
+    const next = times.map(t => new Date(t)).filter(t => t > Date.now()).slice(0, 2);
+    for (const t of next) {
+      const clock = t.toLocaleTimeString("en-US", { ...zone, hour: "numeric", minute: "2-digit" });
+      column.append(line(clock, "big"), line((day(t) === day(new Date()) ? "" : day(t) + ", ") + wait(t - Date.now()), "wind"));
+    }
+    if (!next.length) column.append(line("No times available", "small"));
+    return column;
+  }));
+}
+async function loadFerry() {
+  try {
+    ferry = await getJson("ferry.json");
+    drawFerry();
+  } catch (e) {
+    if (!ferry) $("ferry").textContent = "Ferry times unavailable. Use the WSF links below.";
+  }
+}
+loadFerry();
+setInterval(() => { if (!document.hidden) drawFerry(); }, 15000);
+setInterval(() => { if (!document.hidden) loadFerry(); }, 1800000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawFerry(); loadFerry(); } });
 
 $("wildLink").href += location.hash;  // keep a custom viewpoint
 // Banner for the newest whale report in the last 24 hours, within 15 km.
