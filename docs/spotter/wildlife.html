@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>Bainbridge wildlife</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  body { margin: 0; font: 16px -apple-system, system-ui, sans-serif; background: #f4f6f8; color: #14212b; }
+  main { max-width: 1100px; margin: auto; padding: 12px max(12px, env(safe-area-inset-right)) 24px max(12px, env(safe-area-inset-left)); display: grid; gap: 12px; }
+  .box, li { background: #fff; border-radius: 12px; padding: 10px 12px; }
+  .top { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .big { font-size: 1.6rem; font-weight: 600; }
+  .small { color: #5b6b78; font-size: .85rem; }
+  #map { height: 38vh; border-radius: 12px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  select, a.button { font-size: 1rem; padding: 10px; border-radius: 10px; border: 1px solid #c8d1d9; background: #fff; color: inherit; text-decoration: none; text-align: center; }
+  @media (min-width: 750px) { .wide { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; } #map { height: 70vh; position: sticky; top: 12px; } }
+  @media (max-width: 749px) { .wide { display: grid; gap: 12px; } }
+  /* Color palette */
+  :root { --ink: #2B2E33; --navy: #064f6e; --teal: #62c6bf; --brown: #a36752; --purple: #9a72aa; }
+  body { background: #f5f9fd; color: var(--ink); }
+  main > strong { display: block; background: #fff; padding: 12px; border-radius: 12px; border-bottom: 5px solid var(--navy); }
+  .small { color: var(--ink); opacity: .75; }
+  .box:has(#tide) { border-left: 8px solid var(--teal); }
+  #spot0 { border-top: 6px solid var(--navy); }
+  #spot1 { border-top: 6px solid var(--teal); }
+  .wind { display: inline-block; justify-self: start; font-size: 1.15rem; font-weight: 700; background: var(--teal); border-radius: 8px; padding: 2px 8px; margin: 3px 0; }
+  li { border-left: 6px solid var(--purple); }
+  a.button { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
+  .wind.air { background: var(--brown); color: #fff; }
+  #waterBox { border-left: 8px solid var(--purple); }
+  /* Full-width map with the ship list below it */
+  .wide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  #map { height: 300px; position: relative; top: 0; }
+  summary { font-weight: 700; padding: 6px 0; cursor: pointer; }
+  details ul { margin-top: 8px; }
+  details li { border: 1px solid #dde4ea; border-left: 6px solid var(--teal); }
+  li a { color: var(--navy); }
+  /* All text 2pt larger than the original sizes */
+  body { font-size: calc(16px + 2pt); }
+  .big { font-size: calc(1.6rem + 2pt); }
+  .small { font-size: calc(.85rem + 2pt); }
+  .wind { font-size: calc(1.15rem + 2pt); }
+  a.button { font-size: calc(1rem + 2pt); }
+  .leaflet-container, .leaflet-container .leaflet-control-attribution, .leaflet-container .leaflet-tooltip { font-size: calc(.75rem + 2pt); }
+  .leaflet-container .leaflet-popup-content { font-size: calc(13px + 2pt); }
+  .leaflet-popup-content .small { font-size: calc(.85rem + 2pt); }
+</style>
+<style>
+  #map { height: 55vh; }
+  details li.group { background: none; border: 0; padding: 6px 0 0; font-weight: 700; }
+  a.row { display: block; color: inherit; text-decoration: none; }
+  .key { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 4px 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <strong>Wildlife sightings near Bainbridge</strong>
+  <a class="button" id="back" href="./">Back to ships and weather</a>
+  <div id="map"></div>
+  <div class="small"><span class="key" style="background:#064f6e"></span>Last 24 hours<span class="key" style="background:#9a72aa"></span>1 to 3 days ago</div>
+  <div class="small" id="wildStatus">Loading sightings...</div>
+  <details class="box" open><summary id="dayTitle">Last 24 hours</summary><ul id="wildDay"></ul></details>
+  <details class="box"><summary id="weekTitle">1 to 3 days ago</summary><ul id="wildWeek"></ul></details>
+  <div class="small">Reports from the public, not a census: no report does not mean no animals. Whales: Acartia (acartia.io), including Orca Network. Other animals: iNaturalist (inaturalist.org).</div>
+</main>
+<script>
+// Viewpoint. For an exact spot, add #lat,lon to the address (stays on your device).
+const spot = location.hash.slice(1).split(",").map(Number);
+const OBS = spot.length === 2 && spot.every(Number.isFinite) && spot[0]
+  ? { lat: spot[0], lon: spot[1] } : { lat: 47.63, lon: -122.49 };
+const rad = d => d * Math.PI / 180;
+const $ = id => document.getElementById(id);
+
+function distanceKm(lat, lon) {
+  const a = Math.sin(rad(lat - OBS.lat) / 2) ** 2 +
+    Math.cos(rad(OBS.lat)) * Math.cos(rad(lat)) * Math.sin(rad(lon - OBS.lon) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+
+const map = L.map("map").setView([OBS.lat, OBS.lon], 11);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { attribution: "&copy; OpenStreetMap contributors", referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
+L.circleMarker([OBS.lat, OBS.lon], { radius: 5, color: "#2B2E33", fillOpacity: 1 }).bindTooltip("Your viewpoint").addTo(map);
+$("back").href += location.hash;
+
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+// Wildlife reports around the viewpoint. Change the distances here (km).
+const WHALE_KM = 15, ANIMAL_KM = 10, DAY = 86400000;
+const wildDots = L.layerGroup().addTo(map);
+let whales = [], animals = [];
+
+// Acartia "created" has no time zone; its server stamps are UTC, so read it as UTC.
+async function getWhales() {
+  const list = await getJson("https://acartia.io/api/v1/sightings/current");
+  return list.map(r => {
+    const t = Date.parse(String(r.created).replace(" ", "T") + "Z");
+    const n = Number(r.no_sighted);
+    return { name: r.type || "Marine mammal", t, lat: Number(r.latitude), lon: Number(r.longitude),
+      detail: n > 0 ? n + " reported" : "", source: "Acartia", group: "Marine mammals",
+      url: /^https:\/\//.test(r.photo_url || "") ? r.photo_url : null, max: WHALE_KM };
+  });
+}
+const day = ms => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Angeles" }).format(ms);
+// Groups, in the order shown. Sorting uses iNaturalist's broad class and the name,
+// so it is approximate for unusual species.
+const GROUPS = ["Marine mammals", "Land mammals", "Marine organisms", "Insects", "Birds", "Other"];
+const ICONS = { "Marine mammals": "🐋", "Land mammals": "🦌", "Marine organisms": "🐙",
+  "Insects": "🐝", "Birds": "🐦", "Other": "🐾" };
+function groupOf(taxon) {
+  const kind = taxon?.iconic_taxon_name;
+  const name = ((taxon?.preferred_common_name || "") + " " + (taxon?.name || "")).toLowerCase();
+  if (kind === "Mammalia")
+    return /whale|orca|dolphin|porpoise|\bseals?\b|sea lion|sea otter/.test(name) ? "Marine mammals" : "Land mammals";
+  if (kind === "Insecta") return "Insects";
+  if (kind === "Aves") return "Birds";
+  // Fish, shellfish, jellies, sea stars and crabs, minus common land animals.
+  const onLand = /(?<!sea )slug|garden snail|millipede|centipede|earthworm|woodlouse|pillbug|sowbug/.test(name);
+  return ["Actinopterygii", "Mollusca", "Animalia"].includes(kind) && !onLand ? "Marine organisms" : "Other";
+}
+
+async function getAnimals() {
+  const d = await getJson("https://api.inaturalist.org/v1/observations?taxon_id=1&captive=false&per_page=200" +
+    "&order_by=observed_on&order=desc&lat=" + OBS.lat + "&lng=" + OBS.lon + "&radius=" + ANIMAL_KM +
+    "&d1=" + day(Date.now() - 3 * DAY));
+  return d.results.map(r => {
+    const [lat, lon] = String(r.location).split(",").map(Number);
+    // Some records have a date but no time of day.
+    const dateOnly = !r.time_observed_at;
+    const t = Date.parse(dateOnly ? r.observed_on + "T00:00:00" : r.time_observed_at);
+    return { name: r.taxon?.preferred_common_name || r.taxon?.name || r.species_guess || "Unidentified animal",
+      t, dateOnly, lat, lon, detail: r.obscured ? "location approximate" : "", source: "iNaturalist",
+      url: r.uri, max: ANIMAL_KM, group: groupOf(r.taxon) };
+  });
+}
+function wildRow(s) {
+  const li = document.createElement("li");
+  const title = document.createElement("strong");
+  title.textContent = s.name;
+  const detail = document.createElement("div");
+  detail.className = "small";
+  const opts = { timeZone: "America/Los_Angeles", month: "short", day: "numeric" };
+  const when = s.dateOnly ? new Date(s.t).toLocaleDateString([], opts) + ", time not given"
+    : new Date(s.t).toLocaleString([], { ...opts, hour: "numeric", minute: "2-digit" });
+  detail.textContent = [when, (distanceKm(s.lat, s.lon) * 0.6214).toFixed(1) + " mi", s.detail].filter(Boolean).join(" · ") + " · " + s.source;
+  // The whole card is a link: to the record or photo if there is one, else to its dot.
+  const link = document.createElement("a");
+  link.className = "row";
+  if (s.url) {
+    link.href = s.url; link.target = "_blank"; link.rel = "noopener";
+    detail.append(" \u2197");
+  } else {
+    link.href = "#map";
+    link.onclick = e => {
+      e.preventDefault();  // keep any #lat,lon viewpoint in the address
+      map.setView([s.lat, s.lon], 13);
+      L.popup().setLatLng([s.lat, s.lon]).setContent(s.name + ", " + when).openOn(map);
+      $("map").scrollIntoView({ behavior: "smooth" });
+    };
+    detail.append(" \u00b7 show on map");
+  }
+  link.append(title, detail);
+  li.append(link);
+  return li;
+}
+function drawWildlife() {
+  const now = Date.now();
+  const all = [...whales, ...animals]
+    .filter(s => Number.isFinite(s.t) && distanceKm(s.lat, s.lon) <= s.max && now - s.t <= 3 * DAY)
+    .sort((a, b) => b.t - a.t);  // newest first
+  // A date without a time counts as "last 24 hours" only if it is today.
+  const recent = s => s.dateOnly ? day(s.t) === day(now) : now - s.t <= DAY;
+  wildDots.clearLayers();
+  for (const [list, title, label, rows] of [
+    ["wildDay", "dayTitle", "Last 24 hours", all.filter(recent)],
+    ["wildWeek", "weekTitle", "1 to 3 days ago", all.filter(s => !recent(s))]]) {
+    $(title).textContent = label + " (" + rows.length + ")";
+    // rows are already newest first, and filtering keeps that order within a group
+    $(list).replaceChildren(...GROUPS.flatMap(group => {
+      const members = rows.filter(s => s.group === group);
+      if (!members.length) return [];
+      const heading = document.createElement("li");
+      heading.className = "group";
+      heading.textContent = ICONS[group] + " " + group + " (" + members.length + ")";
+      return [heading, ...members.map(wildRow)];
+    }));
+  }
+  // Draw oldest first so the newest dots sit on top.
+  for (const s of [...all].reverse())
+    L.circleMarker([s.lat, s.lon], { radius: recent(s) ? 9 : 7, color: "#fff", weight: 2,
+      fillColor: recent(s) ? "#064f6e" : "#9a72aa", fillOpacity: 1 })
+      .bindPopup(wildRow(s), { autoPan: false }).addTo(wildDots);
+}
+async function loadWildlife() {
+  const [w, a] = await Promise.allSettled([getWhales(), getAnimals()]);
+  if (w.status === "fulfilled") whales = w.value;  // keep the last good list on failure
+  if (a.status === "fulfilled") animals = a.value;
+  const failed = [w.status === "rejected" && "whale reports", a.status === "rejected" && "iNaturalist"].filter(Boolean);
+  $("wildStatus").textContent = failed.length ? "Could not load " + failed.join(" and ") + " just now."
+    : "Sightings updated " + new Date().toLocaleTimeString();
+  drawWildlife();
+}
+loadWildlife();
+setInterval(() => { if (!document.hidden) loadWildlife(); }, 900000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWildlife(); });
+
+</script>
+</body>
+</html>

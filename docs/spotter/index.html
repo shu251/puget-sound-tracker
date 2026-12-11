@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="robots" content="noindex">
-<title>Bainbridge view</title>
+<title>Bainbridge Island view</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
@@ -36,6 +36,11 @@
   /* Full-width map with the ship list below it */
   .wide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   #map { height: 300px; position: relative; top: 0; }
+  summary { font-weight: 700; padding: 6px 0; cursor: pointer; }
+  details ul { margin-top: 8px; }
+  details li { border: 1px solid #dde4ea; border-left: 6px solid var(--teal); }
+  li a { color: var(--navy); }
+  .nav { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   /* All text 2pt larger than the original sizes */
   body { font-size: calc(16px + 2pt); }
   .big { font-size: calc(1.6rem + 2pt); }
@@ -49,7 +54,7 @@
 </head>
 <body>
 <main>
-  <strong>Facing Downtown Seattle across Puget Sound</strong>
+  <strong>Bainbridge Island view</strong>
   <div class="box"><div class="small">Next tide, Eagle Harbor station (predicted, used for both spots)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
   <div class="box" id="waterBox"><div class="small">Water temp, Point Wells mooring (1 m deep, north of here)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
   <div class="top" id="weather"></div>
@@ -60,7 +65,10 @@
       <ul id="ships"></ul>
     </div>
   </div>
-  <a class="button" id="air" target="_blank" rel="noopener">Open aircraft map</a>
+  <nav class="nav">
+    <a class="button" id="air" target="_blank" rel="noopener">Aircraft map</a>
+    <a class="button" id="wildLink" href="wildlife.html">Wildlife map</a>
+  </nav>
   <div class="small" id="status"></div>
   <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service.</div>
 </main>
@@ -69,7 +77,6 @@
 const spot = location.hash.slice(1).split(",").map(Number);
 const OBS = spot.length === 2 && spot.every(Number.isFinite) && spot[0]
   ? { lat: spot[0], lon: spot[1] } : { lat: 47.63, lon: -122.49 };
-const FACING = 102.74;
 // Water in view: Magnolia (north edge), the downtown waterfront, Duwamish Head
 // (south edge). Edit these [lat, lon] corners to reshape the view.
 const AREA = [[OBS.lat, OBS.lon],
@@ -94,11 +101,6 @@ function distanceKm(lat, lon) {
     Math.cos(rad(OBS.lat)) * Math.cos(rad(lat)) * Math.sin(rad(lon - OBS.lon) / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
-function bearing(lat, lon) {
-  const p1 = rad(OBS.lat), p2 = rad(lat), dl = rad(lon - OBS.lon);
-  return (Math.atan2(Math.sin(dl) * Math.cos(p2),
-    Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
-}
 function typeName(c) {
   if (c === 30) return "Fishing";
   if ([31, 32, 52].includes(c)) return "Tug";
@@ -110,13 +112,13 @@ function typeName(c) {
   if (c >= 80 && c < 90) return "Tanker";
   return "Type unknown";
 }
-function motion(p, brg) {
-  if (p.sog == null || p.cog == null) return "movement unknown";
-  if (p.sog < 0.5) return "stopped";
-  const across = Math.sin(rad(p.cog - brg));
-  if (across > 0.5) return "moving left to right";
-  if (across < -0.5) return "moving right to left";
-  return Math.cos(rad(p.cog - brg)) > 0 ? "moving away" : "coming closer";
+// Compass direction of travel, from AIS course over ground.
+const POINTS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+function motion(p) {
+  if (p.sog != null && p.sog < 1) return "stopped";
+  if (p.sog == null || p.cog == null || p.cog >= 360) return "direction unknown";
+  const to = Math.round(p.cog / 45) % 8;
+  return POINTS[(to + 4) % 8] + " to " + POINTS[to];
 }
 
 const map = L.map("map");
@@ -136,30 +138,27 @@ function drawShips() {
   if (!features) return;
   const seen = features.map(f => {
     const p = f.properties, [lon, lat] = f.geometry.coordinates;
-    const brg = bearing(lat, lon);
-    return { p, lat, lon, brg, km: distanceKm(lat, lon), rel: ((brg - FACING + 540) % 360) - 180 };
+    return { p, lat, lon, km: distanceKm(lat, lon) };
   }).filter(s => inArea(s.lat, s.lon) &&
-                 Date.now() - Date.parse(s.p.seen) <= 10 * 60000 && s.p.sog >= 1)
-    .sort((a, b) => a.rel - b.rel);
+                 Date.now() - Date.parse(s.p.seen) <= 10 * 60000 && s.p.sog >= 1)  // moving only
+    .sort((a, b) => b.lat - a.lat);  // north to south
 
-  $("count").textContent = seen.length + " ships passing, left to right";
+  $("count").textContent = seen.length + " ships moving, listed north to south";
   redrawing = true;
   dots.clearLayers();
   redrawing = false;
   let reopen = null;
   $("ships").replaceChildren(...seen.map(s => {
     const name = String(s.p.name || s.p.mmsi);
-    const where = s.rel < -6 ? "Left" : s.rel > 6 ? "Right" : "Center";
     const li = document.createElement("li");
     const title = document.createElement("strong");
-    title.textContent = where + ": " + name;
+    title.textContent = name + ": " + motion(s.p);
     const detail = document.createElement("div");
     detail.className = "small";
     detail.textContent = [typeName(s.p.type),
       s.p.length ? Math.round(s.p.length * 3.281) + " ft" : null,
       (s.km * 0.6214).toFixed(1) + " mi",
-      s.p.sog != null ? s.p.sog.toFixed(1) + " kn" : null,
-      motion(s.p, s.brg),
+      s.p.sog != null && s.p.sog < 102 ? s.p.sog.toFixed(1) + " kn" : null,
       age(s.p.seen)].filter(Boolean).join(" · ");
     li.append(title, detail);
     // Dot: hover shows the name, tap or click shows the details.
@@ -254,6 +253,7 @@ function loadWeather() {
   }));
 }
 
+$("wildLink").href += location.hash;  // keep a custom viewpoint
 $("air").href = "https://adsb.lol/?lat=" + OBS.lat + "&lon=" + OBS.lon + "&zoom=11";
 map.fitBounds(cone.getBounds());
 loadShips(); loadConditions();
