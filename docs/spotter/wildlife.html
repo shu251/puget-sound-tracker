@@ -113,8 +113,6 @@ const day = ms => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Los_Ange
 // Groups, in the order shown. Sorting uses iNaturalist's broad class and the name,
 // so it is approximate for unusual species.
 const GROUPS = ["Marine mammals", "Land mammals", "Marine organisms", "Insects", "Birds", "Other"];
-const ICONS = { "Marine mammals": "🐋", "Land mammals": "🦌", "Marine organisms": "🐙",
-  "Insects": "🐝", "Birds": "🐦", "Other": "🐾" };
 function groupOf(taxon) {
   const kind = taxon?.iconic_taxon_name;
   const name = ((taxon?.preferred_common_name || "") + " " + (taxon?.name || "")).toLowerCase();
@@ -189,7 +187,7 @@ function drawWildlife() {
       if (!members.length) return [];
       const heading = document.createElement("li");
       heading.className = "group";
-      heading.textContent = ICONS[group] + " " + group + " (" + members.length + ")";
+      heading.textContent = group + " (" + members.length + ")";
       return [heading, ...members.map(wildRow)];
     }));
   }
