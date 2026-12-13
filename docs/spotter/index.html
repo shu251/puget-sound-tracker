@@ -49,6 +49,8 @@
   .toggle input { width: 24px; height: 24px; margin: 0; accent-color: var(--navy); }
   #whaleAlert { color: inherit; text-decoration: none; font-weight: 700; border: 2px solid var(--navy); }
   #whaleAlert[hidden] { display: none; }
+  #shipTitle { margin: 12px 0 0; }
+  #sunBox { border-left: 8px solid var(--brown); }
   #ferryBox { display: grid; gap: 8px; border-top: 6px solid var(--navy); }
   #ferry { display: grid; }
   #ferry:not(:has(div)) { display: block; }
@@ -75,14 +77,15 @@
   <div class="wide">
     <div id="map"></div>
     <div>
+      <h2 class="big" id="shipTitle">🚢 Passing vessels</h2>
       <p class="big" id="count">Loading ships...</p>
       <label class="toggle"><input type="checkbox" id="stopped"> Allow stopped ships</label>
       <ul id="ships"></ul>
     </div>
   </div>
   <nav class="nav">
-    <a class="button" id="air" target="_blank" rel="noopener">Aircraft map</a>
-    <a class="button" id="wildLink" href="wildlife.html">Wildlife map</a>
+    <a class="button" id="air" target="_blank" rel="noopener">✈️ Aircraft map</a>
+    <a class="button" id="wildLink" href="wildlife.html">🦅 Wildlife map</a>
   </nav>
   <section class="box" id="ferryBox">
     <div class="big">Bainbridge ↔ Seattle ferry</div>
@@ -95,6 +98,7 @@
     </div>
     <div class="small"><a href="https://wsdot.wa.gov/ferries/schedule/Bulletin.aspx" target="_blank" rel="noopener">WSF travel alerts</a></div>
   </section>
+  <div class="box" id="sunBox"><div class="small">🌅 Sunset today, Bainbridge Island (Pacific time)</div><div class="big" id="sun">...</div></div>
   <div class="small" id="status"></div>
   <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries.</div>
 </main>
@@ -300,9 +304,9 @@ function drawFerry() {
   const zone = { timeZone: "America/Los_Angeles" };
   const day = t => t.toLocaleDateString("en-US", { ...zone, weekday: "short" });
   const line = (text, cls) => Object.assign(document.createElement("div"), { textContent: text, className: cls });
-  $("ferry").replaceChildren(...[["Leave Bainbridge", ferry.from_bainbridge], ["Leave Seattle", ferry.from_seattle]].map(([label, times]) => {
+  $("ferry").replaceChildren(...[["🏙️ Ferry to Seattle", ferry.from_bainbridge], ["🌲 Ferry to Bainbridge", ferry.from_seattle]].map(([label, times]) => {
     const column = document.createElement("div");
-    if (label === "Leave Seattle") column.className = "seattle";
+    if (label.endsWith("Ferry to Bainbridge")) column.className = "seattle";
     column.append(line(label, ""));
     const next = times.map(t => new Date(t)).filter(t => t > Date.now()).slice(0, 2);
     for (const t of next) {
@@ -326,12 +330,36 @@ setInterval(() => { if (!document.hidden) drawFerry(); }, 15000);
 setInterval(() => { if (!document.hidden) loadFerry(); }, 1800000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawFerry(); loadFerry(); } });
 
+// Sunset at the viewpoint, computed on the device (NOAA solar equation, no data feed).
+function sunsetFor(y, m, d) {
+  const sin = x => Math.sin(rad(x)), cos = x => Math.cos(rad(x));
+  const n = Date.UTC(y, m - 1, d, 12) / 864e5 + 2440587.5 - 2451545;
+  const jStar = n + 0.0009 - OBS.lon / 360;               // mean solar time at this longitude
+  const anomaly = (357.5291 + 0.98560028 * jStar) % 360;
+  const center = 1.9148 * sin(anomaly) + 0.02 * sin(2 * anomaly) + 0.0003 * sin(3 * anomaly);
+  const eclipticLon = (anomaly + center + 180 + 102.9372) % 360;
+  const transit = 2451545 + jStar + 0.0053 * sin(anomaly) - 0.0069 * sin(2 * eclipticLon);
+  const declination = Math.asin(sin(eclipticLon) * sin(23.4397)) * 180 / Math.PI;
+  const hourAngle = Math.acos((sin(-0.833) - sin(OBS.lat) * sin(declination)) / (cos(OBS.lat) * cos(declination))) * 180 / Math.PI;
+  return new Date((transit + hourAngle / 360 - 2440587.5) * 864e5);
+}
+function drawSunset() {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" })
+    .format(new Date()).split("-").map(Number);
+  const t = sunsetFor(y, m, d);
+  $("sun").textContent = t.toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) +
+    (t < Date.now() ? " (passed)" : "");
+}
+drawSunset();
+setInterval(() => { if (!document.hidden) drawSunset(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) drawSunset(); });
+
 $("wildLink").href += location.hash;  // keep a custom viewpoint
-// Banner for the newest whale report in the last 24 hours, within 15 km.
+// Banner for the newest whale report in the last 6 hours, within 15 km.
 async function loadWhaleAlert() {
   const box = $("whaleAlert");
   try {
-    const w = (await fetchWhales(OBS, 15, 86400000)).sort((a, b) => b.t - a.t)[0];
+    const w = (await fetchWhales(OBS, 15, 21600000)).sort((a, b) => b.t - a.t)[0];
     box.hidden = !w;
     if (!w) return;
     const min = Math.max(0, Math.round((Date.now() - w.t) / 60000));
