@@ -1,42 +1,12 @@
 # puget-sound-tracker
 
+[Visit site](https://shu251.github.io/puget-sound-tracker/spotter/)
+
 A live vessel-traffic and oceanographic-context tracker for Puget Sound, built in R.
 
-`puget-sound-tracker` ingests real-time AIS (Automatic Identification System) vessel
-positions and NOAA CO-OPS tide, current, and water-level observations for Puget Sound,
-tidies them into a consistent schema, and serves them through a Shiny map interface.
+`puget-sound-tracker` inputs real-time AIS (Automatic Identification System) vessel
+positions and NOAA CO-OPS tide, current, and water-level observations for Puget Sound.
 
-It is developed as a teaching-grade tool: every component is plain R + tidyverse,
-every module has a tutorial in `docs/tutorials/`, and every function is documented
-well enough for a first-year graduate student to modify.
-
-## Why
-
-Vessel traffic is a dominant, quantifiable stressor in the Salish Sea — underwater
-noise, wake, collision risk, discharge, and invasive-species transport all scale with
-it. AIS is the standard data stream used to characterize that traffic, and its
-research applications are well reviewed (Robards et al. 2016; Yang et al. 2019).
-Puget Sound specifically has documented, quantified AIS coverage gaps: shore-based
-camera and aerial surveys in the Canadian Salish Sea found up to 72% of vessel
-passages through Boundary Pass were not broadcasting AIS, with the shortfall
-concentrated in recreational traffic and strongly seasonal (O'Hara et al. 2022;
-Serra-Sogas et al. 2021). This project therefore treats AIS as a *biased sample* of
-traffic, not a census, and surfaces that caveat in the interface itself.
-
-Pairing traffic with NOAA tide and current observations lets users ask the questions
-that actually matter locally: when does traffic coincide with peak ebb through
-Admiralty Inlet, how does slack water reshape transit routes, and where do those
-overlaps fall relative to critical habitat.
-
-## Status
-
-Pre-alpha. All five layers — CO-OPS connector, local store, AIS stream,
-summarisation, Shiny app — are written, but **none of it has been executed**:
-it was authored in a sandbox with no access to CRAN, so only pure logic was
-tested (61 checks passing). Treat everything as unverified until the M-V gate
-in `ROADMAP.md` is cleared.
-
-## Stack
 
 | Layer | Tool |
 |---|---|
