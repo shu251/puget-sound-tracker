@@ -51,6 +51,10 @@
   #whaleAlert[hidden] { display: none; }
   #shipTitle { margin: 12px 0 0; }
   #sunBox { border-left: 8px solid var(--brown); }
+  #alertBox { display: grid; gap: 8px; border-left: 8px solid var(--navy); }
+  #alerts a { color: inherit; font-weight: 700; }
+  #alerts div + div { margin-top: 8px; }
+  #moonBox { border-left: 8px solid var(--purple); }
   #ferryBox { display: grid; gap: 8px; border-top: 6px solid var(--navy); }
   #ferry { display: grid; }
   #ferry:not(:has(div)) { display: block; }
@@ -87,6 +91,8 @@
     <a class="button" id="air" target="_blank" rel="noopener">✈️ Aircraft map</a>
     <a class="button" id="wildLink" href="wildlife.html">🦅 Wildlife map</a>
   </nav>
+  <div class="box" id="sunBox"><div class="small">🌅 Sunset today, Bainbridge Island (Pacific time)</div><div class="big" id="sun">...</div></div>
+  <div class="box" id="moonBox"><div class="small">Moon phase tonight</div><div class="big" id="moon">...</div></div>
   <section class="box" id="ferryBox">
     <div class="big">Bainbridge ↔ Seattle ferry</div>
     <div class="top" id="ferry">Loading sailings...</div>
@@ -98,9 +104,13 @@
     </div>
     <div class="small"><a href="https://wsdot.wa.gov/ferries/schedule/Bulletin.aspx" target="_blank" rel="noopener">WSF travel alerts</a></div>
   </section>
-  <div class="box" id="sunBox"><div class="small">🌅 Sunset today, Bainbridge Island (Pacific time)</div><div class="big" id="sun">...</div></div>
+  <section class="box" id="alertBox">
+    <div class="small">🚨 Seattle emergency alerts, last 3 days</div>
+    <div id="alerts" class="small">Checking...</div>
+    <div class="small"><a href="https://alert.seattle.gov/" target="_blank" rel="noopener">All AlertSeattle posts</a></div>
+  </section>
   <div class="small" id="status"></div>
-  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries.</div>
+  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries. Alerts: AlertSeattle, Seattle Office of Emergency Management.</div>
 </main>
 <script>
 // Viewpoint. For an exact spot, add #lat,lon to the address (stays on your device).
@@ -330,6 +340,29 @@ setInterval(() => { if (!document.hidden) drawFerry(); }, 15000);
 setInterval(() => { if (!document.hidden) loadFerry(); }, 1800000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawFerry(); loadFerry(); } });
 
+// Seattle emergency alerts: posts from the last 3 days, from alerts.json (rebuilt by GitHub Actions).
+async function loadAlerts() {
+  const box = $("alerts");
+  try {
+    const data = await getJson("alerts.json");
+    const recent = data.alerts.filter(a => Date.now() - Date.parse(a.published_utc) <= 3 * 864e5
+      && a.link.startsWith("https://alert.seattle.gov/"));
+    if (!recent.length) { box.textContent = "No new posts in the last 3 days."; return; }
+    box.replaceChildren(...recent.map(a => {
+      const row = document.createElement("div"), link = document.createElement("a");
+      link.href = a.link; link.target = "_blank"; link.rel = "noopener"; link.textContent = a.title;
+      const when = new Date(a.published_utc).toLocaleString("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      row.append(link, " (" + when + " Pacific)");
+      if (a.summary) row.append(document.createElement("br"), a.summary);
+      return row;
+    }));
+  } catch (e) {
+    box.textContent = "Alerts unavailable. Use the link below.";
+  }
+}
+loadAlerts();
+setInterval(() => { if (!document.hidden) loadAlerts(); }, 1800000);
+
 // Sunset at the viewpoint, computed on the device (NOAA solar equation, no data feed).
 function sunsetFor(y, m, d) {
   const sin = x => Math.sin(rad(x)), cos = x => Math.cos(rad(x));
@@ -350,9 +383,20 @@ function drawSunset() {
   $("sun").textContent = t.toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }) +
     (t < Date.now() ? " (passed)" : "");
 }
+// Moon phase from the mean lunar cycle (accurate to within about half a day).
+function drawMoon() {
+  const cycle = 29.530588853, newMoon = Date.UTC(2000, 0, 6, 18, 14);
+  const age = (((Date.now() - newMoon) / 864e5) % cycle + cycle) % cycle;
+  const lit = Math.round((1 - Math.cos(2 * Math.PI * age / cycle)) / 2 * 100);
+  const phases = [["\ud83c\udf11", "New moon"], ["\ud83c\udf12", "Waxing crescent"], ["\ud83c\udf13", "First quarter"], ["\ud83c\udf14", "Waxing gibbous"],
+    ["\ud83c\udf15", "Full moon"], ["\ud83c\udf16", "Waning gibbous"], ["\ud83c\udf17", "Last quarter"], ["\ud83c\udf18", "Waning crescent"]];
+  const [icon, name] = phases[Math.floor((age / cycle * 8 + 0.5) % 8)];
+  $("moon").textContent = icon + " " + name + ", " + lit + "% lit";
+}
 drawSunset();
-setInterval(() => { if (!document.hidden) drawSunset(); }, 60000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) drawSunset(); });
+drawMoon();
+setInterval(() => { if (!document.hidden) { drawSunset(); drawMoon(); } }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawSunset(); drawMoon(); } });
 
 $("wildLink").href += location.hash;  // keep a custom viewpoint
 // Banner for the newest whale report in the last 6 hours, within 15 km.

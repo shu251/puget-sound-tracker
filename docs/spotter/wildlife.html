@@ -57,6 +57,7 @@
 <style>
   #map { height: 55vh; }
   details li.group { background: none; border: 0; padding: 6px 0 0; font-weight: 700; }
+  #birdAlert[hidden] { display: none; }
   a.row { display: block; color: inherit; text-decoration: none; }
   .key { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 4px 0 8px; }
 </style>
@@ -65,6 +66,7 @@
 <main>
   <strong>Wildlife sightings near Bainbridge</strong>
   <a class="button" id="back" href="./">Back to ships and weather</a>
+  <a class="button" id="birdAlert" href="https://birdcast.org/migration-tools/local-migration-alerts/subscribe/" target="_blank" rel="noopener" hidden>🦅 Bird migration alerts (BirdCast email signup)</a>
   <div id="map"></div>
   <div class="small"><span style="white-space:nowrap"><span class="key" style="background:#064f6e"></span>Marine mammals</span> <span style="white-space:nowrap"><span class="key" style="background:#a36752"></span>Land mammals</span> <span style="white-space:nowrap"><span class="key" style="background:#62c6bf"></span>Marine organisms</span> <span style="white-space:nowrap"><span class="key" style="background:#e0a100"></span>Insects</span> <span style="white-space:nowrap"><span class="key" style="background:#9a72aa"></span>Birds</span> <span style="white-space:nowrap"><span class="key" style="background:#6b7280"></span>Other</span> <br>Faded dots are 1 to 3 days old.</div>
   <div class="small" id="wildStatus">Loading sightings...</div>
@@ -219,6 +221,14 @@ async function loadWildlife() {
     : "Sightings updated " + new Date().toLocaleTimeString();
   drawWildlife();
 }
+// BirdCast alerts only run in migration season: Mar 1 to Jun 15 and Aug 1 to Nov 15 (Pacific date).
+function showBirdAlert() {
+  const [, month, day] = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" })
+    .format(new Date()).split("-").map(Number);
+  const md = month * 100 + day;
+  $("birdAlert").hidden = !((md >= 301 && md <= 615) || (md >= 801 && md <= 1115));
+}
+showBirdAlert();
 loadWildlife();
 setInterval(() => { if (!document.hidden) loadWildlife(); }, 900000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWildlife(); });
