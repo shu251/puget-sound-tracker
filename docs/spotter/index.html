@@ -60,6 +60,12 @@
   #ferry:not(:has(div)) { display: block; }
   #ferry .seattle .wind { background: #be7249; color: #fff; }
   #ferry .wind { display: block; width: fit-content; margin-bottom: 10px; }
+  #pageTitle { display: flex; align-items: center; gap: 12px; font-size: 1.9rem; line-height: 1.15; }
+  #pageTitle img { width: 48px; height: 48px; border-radius: 11px; flex: none; }
+  #weatherBox { border-left: 8px solid var(--teal); }
+  #marineBox { border-left: 8px solid var(--navy); }
+  #forecast div + div, #marine div + div { margin-top: 8px; }
+  #alertBox[hidden] { display: none; }
   /* All text 2pt larger than the original sizes */
   body { font-size: calc(16px + 2pt); }
   .big { font-size: calc(1.6rem + 2pt); }
@@ -73,7 +79,7 @@
 </head>
 <body>
 <main>
-  <strong>Bainbridge Island view</strong>
+  <strong id="pageTitle"><img src="icon.png" alt="">Bainbridge Island view</strong>
   <a class="box" id="whaleAlert" href="wildlife.html" hidden></a>
   <div class="box"><div class="small">Next tide, Eagle Harbor station (predicted, used for both spots)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
   <div class="box" id="waterBox"><div class="small">Water temp, Point Wells mooring (1 m deep, north of here)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
@@ -93,6 +99,18 @@
   </nav>
   <div class="box" id="sunBox"><div class="small">🌅 Sunset today, Bainbridge Island (Pacific time)</div><div class="big" id="sun">...</div></div>
   <div class="box" id="moonBox"><div class="small">Moon phase tonight</div><div class="big" id="moon">...</div></div>
+  <section class="box" id="weatherBox">
+    <div class="big">⛅ Detailed forecast</div>
+    <div id="forecast">Checking...</div>
+    <div class="small"><a href="https://marine.weather.gov/MapClick.php?lat=47.6431&amp;lon=-122.5274" target="_blank" rel="noopener">Full National Weather Service forecast</a></div>
+  </section>
+  <section class="box" id="marineBox">
+    <div class="big">🌊 Marine forecast</div>
+    <div class="small">Puget Sound and Hood Canal</div>
+    <div id="marine">Checking...</div>
+    <div class="small" id="marineTime"></div>
+    <div class="small"><a href="https://forecast.weather.gov/shmrn.php?mz=PZZ135" target="_blank" rel="noopener">Full marine forecast</a></div>
+  </section>
   <section class="box" id="ferryBox">
     <div class="big">Bainbridge ↔ Seattle ferry</div>
     <div class="top" id="ferry">Loading sailings...</div>
@@ -104,13 +122,13 @@
     </div>
     <div class="small"><a href="https://wsdot.wa.gov/ferries/schedule/Bulletin.aspx" target="_blank" rel="noopener">WSF travel alerts</a></div>
   </section>
-  <section class="box" id="alertBox">
+  <section class="box" id="alertBox" hidden>
     <div class="small">🚨 Seattle emergency alerts, last 3 days</div>
-    <div id="alerts" class="small">Checking...</div>
+    <div id="alerts" class="small"></div>
     <div class="small"><a href="https://alert.seattle.gov/" target="_blank" rel="noopener">All AlertSeattle posts</a></div>
   </section>
   <div class="small" id="status"></div>
-  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries. Alerts: AlertSeattle, Seattle Office of Emergency Management.</div>
+  <div class="small">Ships: Open Waters AIS (openwaters.io/ais), with AISHub (aishub.net) and aisstream.io. Boats without AIS are not shown. Tide: NOAA CO-OPS. Wind: National Weather Service. Ferry times: Washington State Ferries. Forecasts: National Weather Service. Alerts: AlertSeattle, Seattle Office of Emergency Management.</div>
 </main>
 <script>
 // Viewpoint. For an exact spot, add #lat,lon to the address (stays on your device).
@@ -347,7 +365,8 @@ async function loadAlerts() {
     const data = await getJson("alerts.json");
     const recent = data.alerts.filter(a => Date.now() - Date.parse(a.published_utc) <= 3 * 864e5
       && a.link.startsWith("https://alert.seattle.gov/"));
-    if (!recent.length) { box.textContent = "No new posts in the last 3 days."; return; }
+    $("alertBox").hidden = !recent.length;
+    if (!recent.length) return;
     box.replaceChildren(...recent.map(a => {
       const row = document.createElement("div"), link = document.createElement("a");
       link.href = a.link; link.target = "_blank"; link.rel = "noopener"; link.textContent = a.title;
@@ -357,11 +376,44 @@ async function loadAlerts() {
       return row;
     }));
   } catch (e) {
-    box.textContent = "Alerts unavailable. Use the link below.";
+    $("alertBox").hidden = true;  // show the box only when there are alerts to list
   }
 }
 loadAlerts();
 setInterval(() => { if (!document.hidden) loadAlerts(); }, 1800000);
+
+// Forecasts: the next three periods of each.
+function period(name, text) {
+  const row = document.createElement("div"), title = document.createElement("strong");
+  title.textContent = name + ": ";
+  row.append(title, text);
+  return row;
+}
+async function loadForecast() {
+  try {
+    const url = (await getJson("https://api.weather.gov/points/47.6431,-122.5274")).properties.forecast;
+    const next = (await getJson(url)).properties.periods.filter(p => Date.parse(p.endTime) > Date.now()).slice(0, 3);
+    if (!next.length) throw new Error("no periods");
+    $("forecast").replaceChildren(...next.map(p => period(p.name, p.detailedForecast)));
+  } catch (e) { $("forecast").textContent = "Forecast unavailable. Use the link below."; }
+}
+// marine.json is rebuilt by GitHub Actions.
+async function loadMarine() {
+  try {
+    const m = await getJson("marine.json");
+    const rows = m.advisories.map(a => Object.assign(document.createElement("div"), { textContent: "\u26a0\ufe0f " + a }));
+    $("marine").replaceChildren(...rows, ...m.periods.map(p => period(p.name, p.forecast)));
+    const hours = (Date.now() - Date.parse(m.issued_utc)) / 3600000;
+    $("marineTime").textContent = "Issued " + m.issued + (hours > 18 ? " (" + Math.round(hours) + " h old, check the link below)" : "");
+  } catch (e) {
+    $("marine").textContent = "Marine forecast unavailable. Use the link below.";
+    $("marineTime").textContent = "";
+  }
+}
+function loadForecasts() { loadForecast(); loadMarine(); }
+loadForecasts();
+setInterval(() => { if (!document.hidden) loadForecasts(); }, 1800000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadForecasts(); loadAlerts(); } });
 
 // Sunset at the viewpoint, computed on the device (NOAA solar equation, no data feed).
 function sunsetFor(y, m, d) {

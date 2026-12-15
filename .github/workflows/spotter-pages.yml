@@ -1,4 +1,4 @@
-# Publishes docs/ to GitHub Pages with a fresh water temperature, ferry times and Seattle alerts.
+# Publishes docs/ to GitHub Pages with a fresh water temperature, ferry times, marine forecast and Seattle alerts.
 # Nothing is committed back to the repository, and no keys are needed.
 name: spotter-pages
 
@@ -38,6 +38,9 @@ jobs:
       - name: Fetch Seattle emergency alerts
         continue-on-error: true   # the page shows a link to AlertSeattle if this fails
         run: Rscript data-raw/fetch_alerts.R
+      - name: Fetch NWS marine forecast
+        continue-on-error: true   # the page shows a forecast link if this fails
+        run: Rscript data-raw/fetch_marine.R
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs
