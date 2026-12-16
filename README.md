@@ -1,6 +1,81 @@
 # puget-sound-tracker
 
-[Visit site](https://shu251.github.io/puget-sound-tracker/spotter/)
+## Bainbridge Island dashboard
+
+**[Visit the page](https://shu251.github.io/puget-sound-tracker/spotter/)**
+
+A web page showing what is on the water, in the air and in the weather around a
+Bainbridge Island viewpoint. Made for iPhone and iPad. No account or password needed.
+
+### Features
+
+**Ships and water**
+
+- 🚢 Passing vessels in the viewing area, listed north to south and shown on a map
+- For each ship, as available: name, direction of travel, type, length, distance, speed and time last seen
+- Tap a map dot for ship details
+- "Allow stopped ships" switch, remembered on your device
+- Next two high or low tides (Eagle Harbor, predicted)
+- Water temperature (Point Wells mooring)
+
+**Weather and sky**
+
+- Wind, air temperature and this hour's forecast for Yeomalt Point and Eagle Harbor, side by side
+- ⛅ Detailed forecast, next three periods
+- 🌊 Puget Sound marine forecast, next three periods, with advisories
+- 🌅 Sunset time and moon phase
+
+**Getting around**
+
+- Next two scheduled ferry sailings each way (Bainbridge and Seattle), with countdowns
+- Links to Washington State Ferries wait times, car spaces and travel alerts
+- ✈️ Button to a live aircraft map (opens adsb.lol)
+- 🚨 Seattle emergency alerts from the last 3 days (shown only when there are any)
+
+**Wildlife**
+
+- 🐋 Banner for the newest whale report within 9 miles in the last 6 hours
+- 🦅 Wildlife map page: whales within 9 miles and other animals within 6 miles
+- Sightings split into "last 24 hours" and "1 to 3 days ago", grouped by animal type
+- Repeat whale reports merged
+- BirdCast migration alert signup button (March 1 to June 15, August 1 to November 15)
+
+### Visit the page
+
+Open <https://shu251.github.io/puget-sound-tracker/spotter/> in any web browser.
+An internet connection is required.
+
+To set your own viewpoint, add `#latitude,longitude` to the end of the address, for example
+<https://shu251.github.io/puget-sound-tracker/spotter/#47.63,-122.49>.
+This changes distances, sunset time, wildlife searches and the near corner of the viewing
+area. Tide, weather, forecast and ferry locations stay the same. The coordinates may be
+sent to the wildlife and aircraft map services.
+
+### Add it as an app
+
+**iPhone or iPad (Safari)**
+
+1. Open the page in Safari.
+2. Tap the Share button. On newer versions, you may need to tap **•••** first, then **Share**.
+3. Scroll down and tap **Add to Home Screen**.
+4. If you see **Open as Web App**, leave it on.
+5. Tap **Add**. The icon is named "Bainbridge".
+
+**Android (Chrome)**
+
+1. Open the page in Chrome.
+2. Tap the **⋮** menu.
+3. Tap **Add to Home screen**, then follow the prompts.
+
+### Data sources and limits
+
+Ships: [Open Waters AIS](https://openwaters.io/ais). Boats that do not broadcast AIS are
+not shown. Tide: NOAA CO-OPS. Water temperature: Point Wells ORCA mooring. Weather:
+National Weather Service. Ferries: Washington State Ferries (scheduled times, not delays).
+Whales: [Acartia](https://acartia.io). Other animals: [iNaturalist](https://www.inaturalist.org).
+Alerts: AlertSeattle. Wildlife reports come from the public and are not a census.
+
+## R package
 
 A live vessel-traffic and oceanographic-context tracker for Puget Sound, built in R.
 
