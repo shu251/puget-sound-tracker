@@ -36,6 +36,7 @@
   li { border-left: 6px solid var(--purple); }
   a.button { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
   .wind.air { background: var(--brown); color: #fff; }
+  #tide { font-size: calc(1.25rem + 2pt); }  /* half-width card */
   #waterBox { border-left: 8px solid var(--purple); }
   /* Full-width map with the ship list below it */
   .wide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -81,8 +82,10 @@
 <main>
   <strong id="pageTitle"><img src="icon.png" alt="">Bainbridge Island</strong>
   <a class="box" id="whaleAlert" href="wildlife.html" hidden></a>
-  <div class="box"><div class="small">Next tide, Eagle Harbor station (predicted, used for both spots)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
-  <div class="box" id="waterBox"><div class="small">Water temp, Point Wells mooring (1 m deep, north of here)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
+  <div class="top">
+    <div class="box"><div class="small">Next tide, Eagle Harbor (predicted)</div><div class="big" id="tide">...</div><div class="small" id="next"></div></div>
+    <div class="box" id="waterBox"><div class="small">Water temp, Point Wells (1 m deep)</div><div class="big" id="water">...</div><div class="small" id="waterTime"></div></div>
+  </div>
   <div class="top" id="weather"></div>
   <div class="wide">
     <div id="map"></div>
